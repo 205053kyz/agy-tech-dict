@@ -1,0 +1,1618 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>AGY 专业词典 (TechDict)</title>
+<style>
+  :root {
+    --bg-primary: var(--color-background-primary, #ffffff);
+    --bg-secondary: var(--color-background-secondary, #f6f8fa);
+    --bg-tertiary: var(--color-background-tertiary, #eef2f6);
+    --text-primary: var(--color-text-primary, #111827);
+    --text-secondary: var(--color-text-secondary, #4b5563);
+    --text-tertiary: var(--color-text-tertiary, #6b7280);
+    --border-primary: var(--color-border-primary, #e5e7eb);
+    --border-secondary: var(--color-border-secondary, #d1d5db);
+    --accent: #2563eb;
+    --accent-soft: rgba(37, 99, 235, 0.10);
+    --accent-border: rgba(37, 99, 235, 0.28);
+    --uk-bg: rgba(99, 102, 241, 0.11);
+    --uk-fg: #4338ca;
+    --us-bg: rgba(14, 165, 233, 0.12);
+    --us-fg: #0369a1;
+    --ok-bg: rgba(16, 185, 129, 0.12);
+    --ok-fg: #047857;
+    --warn-bg: rgba(245, 158, 11, 0.14);
+    --warn-fg: #b45309;
+    --danger-fg: #dc2626;
+    --radius: 10px;
+    --font-ui: var(--font-sans, "Segoe UI", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif);
+    --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+  }
+
+  :root[data-theme="dark"] {
+    --bg-primary: var(--color-background-primary, #14171c);
+    --bg-secondary: var(--color-background-secondary, #1c2129);
+    --bg-tertiary: var(--color-background-tertiary, #252b36);
+    --text-primary: var(--color-text-primary, #f3f4f6);
+    --text-secondary: var(--color-text-secondary, #cbd5e1);
+    --text-tertiary: var(--color-text-tertiary, #94a3b8);
+    --border-primary: var(--color-border-primary, #2e3644);
+    --border-secondary: var(--color-border-secondary, #3c4657);
+    --accent: #60a5fa;
+    --accent-soft: rgba(96, 165, 250, 0.14);
+    --accent-border: rgba(96, 165, 250, 0.34);
+    --uk-bg: rgba(129, 140, 248, 0.18);
+    --uk-fg: #a5b4fc;
+    --us-bg: rgba(56, 189, 248, 0.18);
+    --us-fg: #7dd3fc;
+    --ok-bg: rgba(52, 211, 153, 0.16);
+    --ok-fg: #6ee7b7;
+    --warn-bg: rgba(251, 191, 36, 0.16);
+    --warn-fg: #fcd34d;
+    --danger-fg: #f87171;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    font-size: 13.5px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    max-width: 920px;
+    margin: 0 auto;
+  }
+
+  /* Top sticky header */
+  .header {
+    padding: 12px 14px 8px;
+    border-bottom: 1px solid var(--border-primary);
+    background: var(--bg-primary);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+  }
+
+  .brand-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 14.5px;
+  }
+
+  .zero-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+  }
+
+  .search-wrap {
+    position: relative;
+    display: flex;
+    gap: 6px;
+  }
+
+  .search-input {
+    flex: 1;
+    min-width: 0;
+    height: 36px;
+    padding: 0 32px 0 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border-secondary);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .search-input:focus {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft);
+  }
+
+  .clear-btn {
+    position: absolute;
+    right: 68px;
+    top: 50%;
+    transform: translateY(-50%);
+    border: none;
+    background: transparent;
+    color: var(--text-tertiary);
+    cursor: pointer;
+    font-size: 15px;
+    padding: 2px 6px;
+    display: none;
+  }
+  .clear-btn.show { display: block; }
+
+  .search-btn {
+    height: 36px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 9px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+    font-size: 13px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .search-btn:hover { opacity: 0.92; }
+
+  .suggest-list {
+    position: absolute;
+    left: 0;
+    right: 64px;
+    top: 40px;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-secondary);
+    border-radius: 10px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.18);
+    z-index: 50;
+    overflow: hidden;
+    display: none;
+  }
+  .suggest-list.show { display: block; }
+  .suggest-item {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    cursor: pointer;
+    border-bottom: 1px solid var(--border-primary);
+  }
+  .suggest-item:last-child { border-bottom: none; }
+  .suggest-item:hover { background: var(--bg-secondary); }
+  .suggest-word { font-weight: 600; color: var(--text-primary); }
+  .suggest-sum {
+    color: var(--text-tertiary);
+    font-size: 12px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex: 1;
+    text-align: right;
+  }
+
+  .quick-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 9px;
+  }
+
+  .pill-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    user-select: none;
+    transition: all .15s;
+  }
+  .pill-toggle.on {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--text-tertiary);
+  }
+  .pill-toggle.on .dot {
+    background: #10b981;
+    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.25);
+  }
+
+  /* Nav tabs */
+  .tabs {
+    display: flex;
+    gap: 2px;
+    padding: 6px 14px 0;
+    border-bottom: 1px solid var(--border-primary);
+    background: var(--bg-primary);
+    overflow-x: auto;
+  }
+  .tab {
+    border: none;
+    background: transparent;
+    color: var(--text-tertiary);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    font-weight: 600;
+    padding: 7px 11px 9px;
+    border-bottom: 2px solid transparent;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+
+  .main {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+  }
+
+  .pane { display: none; }
+  .pane.active { display: block; }
+
+  /* Word result header */
+  .word-hero {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .word-title {
+    font-size: 24px;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+    word-break: break-word;
+  }
+  .word-fullname {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    margin-top: 2px;
+  }
+  .star-btn {
+    border: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    border-radius: 8px;
+    padding: 6px 10px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .star-btn.saved {
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    border-color: transparent;
+  }
+
+  /* Audio buttons strip */
+  .audio-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .audio-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform .08s, opacity .15s;
+  }
+  .audio-btn:active { transform: scale(0.97); }
+  .audio-btn.uk { background: var(--uk-bg); color: var(--uk-fg); }
+  .audio-btn.us { background: var(--us-bg); color: var(--us-fg); }
+  .audio-btn.playing { outline: 2px solid currentColor; }
+  .ipa { font-family: var(--font-mono); font-weight: 500; opacity: 0.92; }
+
+  .rate-btn {
+    padding: 5px 9px;
+    border-radius: 8px;
+    border: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .rate-btn.slow {
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    border-color: transparent;
+    font-weight: 600;
+  }
+
+  /* Sub-tokens for camelCase/snake_case */
+  .token-box {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-primary);
+    border-radius: var(--radius);
+    padding: 9px 11px;
+    margin-bottom: 12px;
+  }
+  .token-label {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-tertiary);
+    margin-bottom: 6px;
+  }
+  .token-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .token-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border-secondary);
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .token-chip:hover { border-color: var(--accent); color: var(--accent); }
+  .token-chip small { font-family: var(--font-ui); color: var(--text-tertiary); }
+
+  /* Tech highlight card */
+  .tech-card {
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    border-radius: var(--radius);
+    padding: 12px 13px;
+    margin-bottom: 12px;
+  }
+  .tech-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .domain-tag {
+    display: inline-block;
+    font-size: 11.5px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--accent);
+    color: #fff;
+  }
+  .tech-summary {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text-primary);
+    margin-bottom: 6px;
+  }
+  .tech-details {
+    margin: 0;
+    padding-left: 16px;
+    color: var(--text-secondary);
+    font-size: 13px;
+  }
+  .tech-details li { margin-bottom: 4px; }
+
+  /* Generic section card */
+  .section {
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-primary);
+    border-radius: var(--radius);
+    padding: 11px 13px;
+    margin-bottom: 11px;
+  }
+  .section-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-tertiary);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    margin-bottom: 8px;
+  }
+
+  .def-list { margin: 0; padding: 0; list-style: none; }
+  .def-list li {
+    padding: 4px 0;
+    border-bottom: 1px dashed var(--border-primary);
+    font-size: 13.5px;
+  }
+  .def-list li:last-child { border-bottom: none; }
+
+  .major-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 5px 0;
+    border-bottom: 1px dashed var(--border-primary);
+  }
+  .major-row:last-child { border-bottom: none; }
+  .major-badge {
+    flex-shrink: 0;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--bg-tertiary);
+    color: var(--accent);
+  }
+  .major-text { font-size: 13px; color: var(--text-primary); }
+
+  .tag-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .mini-tag {
+    font-size: 11.5px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+  }
+
+  .example-item { padding: 6px 0; border-bottom: 1px dashed var(--border-primary); }
+  .example-item:last-child { border-bottom: none; }
+  .example-en { font-size: 13px; color: var(--text-primary); }
+  .example-zh { font-size: 12.5px; color: var(--text-tertiary); margin-top: 2px; }
+
+  .source-footer {
+    font-size: 11.5px;
+    color: var(--text-tertiary);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 2px 10px;
+  }
+
+  /* Welcome screen */
+  .welcome {
+    padding: 12px 2px;
+  }
+  .welcome h3 { margin: 0 0 6px; font-size: 16px; }
+  .welcome p { margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; }
+  .demo-chips { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px; }
+  .demo-chip {
+    padding: 5px 11px;
+    border-radius: 8px;
+    border: 1px solid var(--border-secondary);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-weight: 600;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .demo-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* List cards (vocab / history / glossary) */
+  .list-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    margin-bottom: 7px;
+    cursor: pointer;
+  }
+  .list-item:hover { border-color: var(--accent); }
+  .list-main { min-width: 0; flex: 1; }
+  .list-word { font-weight: 700; font-size: 14px; display: flex; align-items: center; gap: 6px; }
+  .list-sum {
+    font-size: 12.5px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .icon-btn {
+    border: 1px solid var(--border-primary);
+    background: var(--bg-primary);
+    color: var(--text-secondary);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* Forms & Settings */
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-primary);
+  }
+  .setting-row:last-child { border-bottom: none; }
+  .setting-title { font-weight: 600; font-size: 13.5px; }
+  .setting-desc { font-size: 12px; color: var(--text-tertiary); margin-top: 2px; }
+  select, input[type="text"], textarea {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-secondary);
+    border-radius: 7px;
+    padding: 6px 9px;
+    font-family: var(--font-ui);
+    font-size: 13px;
+  }
+  .form-grid {
+    display: grid;
+    gap: 8px;
+  }
+  .btn-primary {
+    padding: 7px 14px;
+    border: none;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn-secondary {
+    padding: 6px 12px;
+    border: 1px solid var(--border-secondary);
+    border-radius: 8px;
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    cursor: pointer;
+    font-size: 12.5px;
+  }
+
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 14px;
+    transform: translateX(-50%);
+    background: #111827;
+    color: #fff;
+    padding: 7px 14px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .2s;
+    z-index: 100;
+  }
+  .toast.show { opacity: 1; }
+
+  .status-banner {
+    padding: 8px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    margin-bottom: 10px;
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    display: none;
+  }
+  .status-banner.show { display: block; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="header">
+    <div class="brand-row">
+      <div class="brand">
+        <span>📘 AGY 专业词典</span>
+        <span class="zero-badge">0 额度消耗</span>
+      </div>
+      <span id="captureHint" style="font-size:11.5px;color:var(--text-tertiary);">就绪</span>
+    </div>
+
+    <div class="search-wrap">
+      <input id="searchInput" class="search-input" type="text" autocomplete="off"
+             placeholder="输入或复制英文单词 / 缩写 / 驼峰标识（如 Harness、TCP、API）..." />
+      <button id="clearBtn" class="clear-btn" title="清空">×</button>
+      <button id="searchBtn" class="search-btn">查询</button>
+      <div id="suggestList" class="suggest-list"></div>
+    </div>
+
+    <div class="quick-bar">
+      <button id="popupToggle" class="pill-toggle" title="开启/关闭快捷键与框选浮条直达右侧栏">
+        <span class="dot"></span>
+        <span id="popupToggleLabel">快捷键查词 (Alt+Q)</span>
+      </button>
+      <button id="modeQuickBtn" class="pill-toggle" title="切换是否显示框选浮条（查词均直接显示在本右侧栏）">
+        <span id="modeQuickLabel">框选浮条 + Alt+Q</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="lookup">查词</button>
+    <button class="tab" data-tab="vocab">生词本 <span id="vocabCount"></span></button>
+    <button class="tab" data-tab="history">历史</button>
+    <button class="tab" data-tab="glossary">专业词库</button>
+    <button class="tab" data-tab="settings">设置</button>
+  </div>
+
+  <div class="main">
+    <div id="helperErrorBanner" class="status-banner"></div>
+
+    <!-- Tab 1: Lookup -->
+    <div id="pane-lookup" class="pane active">
+      <div id="lookupContent">
+        <div class="welcome">
+          <h3>AGY 专业词典</h3>
+          <p>平时可按 <code>Alt+Q</code> 或 <code>Ctrl+Shift+B</code> 收起右侧栏保持清爽全屏；遇到生词框选按 <code>Alt+Q</code>（或点选区上方 <code>查词</code> 浮条），原生右侧栏自动滑出显示译文与英/美发音，全程 0 额度消耗。</p>
+          <div class="demo-chips" id="demoChips"></div>
+          <div class="section">
+            <div class="section-title">一键收放用法</div>
+            <ul class="def-list">
+              <li>⌨️ <strong>框选 + <code>Alt+Q</code> 自动展开查词</strong>：右侧栏隐藏时自动调用原生 <code>Ctrl+Shift+B</code> 滑出显示译文；已展开时原地秒刷。</li>
+              <li>✨ <strong>不选词 + <code>Alt+Q</code> 一键收起</strong>：查完单词空白处点一下再按 <code>Alt+Q</code>，右侧栏立即收回恢复清爽大屏。</li>
+              <li>📌 <strong>建议右键本标签 → Pin Tab</strong>：固定后无论怎么收放右侧栏，按 <code>Alt+Q</code> 永远一秒唤出专业词典。</li>
+              <li>🔊 <strong>面板快捷键</strong>：按 <code>1</code> 播英式发音，<code>2</code> 播美式发音，<code>/</code> 聚焦搜索框。</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 2: Vocab -->
+    <div id="pane-vocab" class="pane">
+      <div id="vocabList"></div>
+    </div>
+
+    <!-- Tab 3: History -->
+    <div id="pane-history" class="pane">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <span style="font-size:12.5px;color:var(--text-tertiary);">最近查询记录（保存在本地）</span>
+        <button id="clearHistoryBtn" class="btn-secondary">清空历史</button>
+      </div>
+      <div id="historyList"></div>
+    </div>
+
+    <!-- Tab 4: Glossary -->
+    <div id="pane-glossary" class="pane">
+      <div class="section">
+        <div class="section-title">➕ 添加项目专属术语（最高优先级命中）</div>
+        <div class="form-grid">
+          <div style="display:flex;gap:8px;">
+            <input id="ctWord" type="text" placeholder="术语英文（如 Harness / gRPC）" style="flex:1;" />
+            <input id="ctDomain" type="text" placeholder="领域（如 AI / 网络）" style="width:130px;" />
+          </div>
+          <input id="ctFull" type="text" placeholder="英文全称（可选，如 Model Context Protocol）" />
+          <input id="ctSummary" type="text" placeholder="一句话精准中文释义（必填）" />
+          <textarea id="ctDetails" rows="2" placeholder="详细工程说明（可选，换行分条）"></textarea>
+          <div>
+            <button id="saveCustomTermBtn" class="btn-primary">保存到自定义术语库</button>
+          </div>
+        </div>
+      </div>
+      <div style="margin-bottom:8px;">
+        <input id="glossaryFilter" type="text" placeholder="筛选内置与自定义专业术语..." style="width:100%;" />
+      </div>
+      <div id="glossaryList"></div>
+    </div>
+
+    <!-- Tab 5: Settings -->
+    <div id="pane-settings" class="pane">
+      <div class="section">
+        <div class="section-title">查词与发音偏好</div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">自动朗读发音</div>
+            <div class="setting-desc">查到新单词时自动播放纯正英式或美式真人发音</div>
+          </div>
+          <select id="setAutoPlay">
+            <option value="off">关闭（手动点击播放）</option>
+            <option value="us">自动播美式 (US)</option>
+            <option value="uk">自动播英式 (UK)</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">默认朗读倍速</div>
+            <div class="setting-desc">听不清复杂专业词重音时可切换 0.75x 慢速跟读</div>
+          </div>
+          <select id="setRate">
+            <option value="1">1.0x 原速</option>
+            <option value="0.75">0.75x 慢速跟读</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-title">全局划词直达右侧栏（不占用 Ctrl+C · 无额外弹窗）</div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">划词触发方式</div>
+            <div class="setting-desc">查词结果统一在当前右侧栏展示，不再弹出独立浮窗</div>
+          </div>
+          <select id="setMouseMode">
+            <option value="badge">框选显示「查词」浮条 + 快捷键</option>
+            <option value="hotkey">仅快捷键触发（无浮条）</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">全局划词快捷键</div>
+            <div class="setting-desc">框选英文后按下即直接在本右侧栏查词，自动还原原剪贴板</div>
+          </div>
+          <select id="setHotkey">
+            <option value="Alt+Q">Alt + Q（默认，无冲突）</option>
+            <option value="Alt+D">Alt + D</option>
+            <option value="Ctrl+Alt+D">Ctrl + Alt + D</option>
+            <option value="F9">F9（单键直达）</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <div>
+            <div class="setting-title">浮条配色</div>
+            <div class="setting-desc">调整框选胶囊浮条的明暗外观</div>
+          </div>
+          <select id="setPopupTheme">
+            <option value="auto">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+<audio id="audioPlayer" preload="none"></audio>
+
+<script>
+(function () {
+  "use strict";
+
+  const PROTOCOL_VERSION = "2026-01-26";
+  let rpcId = 1;
+  const pending = new Map();
+  let connected = false;
+  let lastSeq = 0;
+  let lastEventId = "";
+  let pollTimer = null;
+  let suggestTimer = null;
+  let currentLookup = null;
+  const navStack = [];
+  let appState = {
+    settings: {
+      autoPlay: "off",
+      playbackRate: 1.0,
+      desktopPopup: true,
+      mouseSelectMode: "badge",
+      hotkey: "Alt+Q",
+      popupTheme: "auto",
+    },
+    history: [],
+    vocab: [],
+    customGlossary: {},
+    builtinGlossary: [],
+    helper: { running: false, error: "" },
+  };
+  const audioMemCache = new Map();
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+
+  function toast(msg) {
+    const el = $("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove("show"), 2200);
+  }
+
+  function postToHost(payload) {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage(payload, "*");
+    }
+  }
+
+  function rpc(method, params) {
+    const id = rpcId++;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      postToHost({ jsonrpc: "2.0", id, method, params: params || {} });
+      setTimeout(() => {
+        if (!pending.has(id)) return;
+        pending.delete(id);
+        reject(new Error("RPC timeout: " + method));
+      }, 20000);
+    });
+  }
+
+  async function callTool(name, args) {
+    const res = await rpc("tools/call", { name, arguments: args || {} });
+    return res && res.structuredContent ? res.structuredContent : res;
+  }
+
+  function applyHostContext(ctx) {
+    if (!ctx || typeof ctx !== "object") return;
+    if (ctx.theme === "dark" || ctx.theme === "light") {
+      document.documentElement.dataset.theme = ctx.theme;
+    }
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars && typeof vars === "object") {
+      for (const [k, v] of Object.entries(vars)) {
+        if (typeof k === "string" && k.startsWith("--") && typeof v === "string") {
+          document.documentElement.style.setProperty(k, v);
+        }
+      }
+    }
+  }
+
+  window.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (event.source !== window.parent || !msg || typeof msg !== "object" || msg.jsonrpc !== "2.0") return;
+    if (msg.id !== undefined && pending.has(msg.id)) {
+      const w = pending.get(msg.id);
+      pending.delete(msg.id);
+      if (msg.error) w.reject(new Error(msg.error.message || "RPC error"));
+      else w.resolve(msg.result);
+      return;
+    }
+    if (msg.method === "ui/notifications/host-context-changed") {
+      applyHostContext(msg.params);
+    } else if (msg.method === "ui/notifications/tool-result") {
+      const sc = msg.params && msg.params.structuredContent;
+      if (sc) hydrateFromServer(sc);
+    } else if (msg.method === "ping" && msg.id !== undefined) {
+      postToHost({ jsonrpc: "2.0", id: msg.id, result: {} });
+    }
+  });
+
+  function renderDemoChips() {
+    const demos = ["Harness", "TCP", "API", "MCP", "Idempotent", "Backpressure", "Hydration", "parseHttpHarnessConfig"];
+    $("demoChips").innerHTML = demos
+      .map((w) => `<button class="demo-chip" data-word="${esc(w)}">${esc(w)}</button>`)
+      .join("");
+    $("demoChips").querySelectorAll(".demo-chip").forEach((btn) => {
+      btn.addEventListener("click", () => doLookup(btn.dataset.word));
+    });
+  }
+
+  function syncControlsUI() {
+    const s = appState.settings;
+    const helperOn = Boolean(s.desktopPopup && appState.helper?.running);
+    $("popupToggle").classList.toggle("on", helperOn);
+    const hk = s.hotkey || "Alt+Q";
+    $("popupToggleLabel").textContent = helperOn ? `快捷键已开 (${hk})` : "开启快捷键查词";
+
+    const isBadge = s.mouseSelectMode === "badge";
+    $("modeQuickLabel").textContent = isBadge ? "浮条 + 快捷键" : `仅 ${hk}`;
+    $("modeQuickBtn").classList.toggle("on", helperOn && isBadge);
+
+    $("setAutoPlay").value = s.autoPlay || "off";
+    $("setRate").value = String(s.playbackRate || 1);
+    $("setMouseMode").value = isBadge ? "badge" : "hotkey";
+    $("setHotkey").value = hk;
+    $("setPopupTheme").value = s.popupTheme || "auto";
+
+    $("vocabCount").textContent = appState.vocab.length ? `(${appState.vocab.length})` : "";
+
+    const banner = $("helperErrorBanner");
+    if (appState.helper?.error) {
+      banner.textContent = "划词监听提示：" + appState.helper.error;
+      banner.classList.add("show");
+    } else {
+      banner.classList.remove("show");
+    }
+
+    if (helperOn) {
+      $("captureHint").textContent = isBadge ? `浮条 / ${hk}` : `快捷键 ${hk}`;
+    } else {
+      $("captureHint").textContent = "手动查询";
+    }
+  }
+
+  async function playAudio(word, accent, btnEl) {
+    if (!word) return;
+    const key = `${accent}:${word.toLowerCase()}`;
+    const player = $("audioPlayer");
+    if (btnEl) btnEl.classList.add("playing");
+    try {
+      let dataUri = audioMemCache.get(key);
+      if (!dataUri) {
+        const res = await callTool("dict_audio", { word, accent });
+        if (!res?.ok || !res.dataUri) {
+          toast(res?.error || "发音加载失败");
+          if (btnEl) btnEl.classList.remove("playing");
+          return;
+        }
+        dataUri = res.dataUri;
+        audioMemCache.set(key, dataUri);
+      }
+      player.pause();
+      player.src = dataUri;
+      player.playbackRate = Number(appState.settings.playbackRate || 1.0);
+      player.onended = () => { if (btnEl) btnEl.classList.remove("playing"); };
+      player.onerror = () => { if (btnEl) btnEl.classList.remove("playing"); };
+      await player.play();
+    } catch (err) {
+      if (btnEl) btnEl.classList.remove("playing");
+      toast("播放失败，请点击重试");
+    }
+  }
+
+  function renderLookup(data) {
+    currentLookup = data;
+    if (!data || !data.ok) {
+      $("lookupContent").innerHTML = `<div class="section"><p style="color:var(--danger-fg);margin:0;">${esc(data?.error || "查询失败")}</p></div>`;
+      return;
+    }
+
+    const rateSlow = Number(appState.settings.playbackRate) < 0.9;
+    const parentWord = navStack.length > 0 ? (navStack[navStack.length - 1].display || navStack[navStack.length - 1].word) : "";
+    let html = `
+      ${parentWord ? `
+        <div style="margin-bottom:8px;">
+          <button id="backParentBtn" class="icon-btn" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent-border);font-weight:600;">
+            ← 返回 ${esc(parentWord)}
+          </button>
+        </div>
+      ` : ""}
+      <div class="word-hero">
+        <div>
+          <div class="word-title">${esc(data.display)}</div>
+          ${data.fullName ? `<div class="word-fullname">${esc(data.fullName)}</div>` : ""}
+        </div>
+        <button id="starWordBtn" class="star-btn ${data.saved ? "saved" : ""}">
+          ${data.saved ? "★ 已收藏" : "☆ 生词本"}
+        </button>
+      </div>
+
+      <div class="audio-bar">
+        <button id="playUkBtn" class="audio-btn uk" title="播放纯正英式发音 (快捷键 1)">
+          <span>英式 UK</span>
+          ${data.ukPhone ? `<span class="ipa">/${esc(data.ukPhone)}/</span>` : ""}
+          <span>▶</span>
+        </button>
+        <button id="playUsBtn" class="audio-btn us" title="播放纯正美式发音 (快捷键 2)">
+          <span>美式 US</span>
+          ${data.usPhone ? `<span class="ipa">/${esc(data.usPhone)}/</span>` : ""}
+          <span>▶</span>
+        </button>
+        <button id="rateToggleBtn" class="rate-btn ${rateSlow ? "slow" : ""}" title="切换朗读倍速">
+          ${rateSlow ? "0.75x" : "1.0x"}
+        </button>
+      </div>
+    `;
+
+    // Compound Identifier Composite Translation + Clickable Sub-Tokens
+    if (data.compoundTranslation || (Array.isArray(data.subTokens) && data.subTokens.length > 1)) {
+      html += `
+        <div class="tech-card">
+          <div class="tech-card-head">
+            <span class="domain-tag">复合释义</span>
+          </div>
+          ${data.compoundTranslation?.combined ? `<div class="tech-summary">${esc(data.compoundTranslation.combined)}</div>` : ""}
+          <div class="token-chips" style="margin-top:6px;">
+            ${(data.subTokens || []).map((t) => `
+              <button class="token-chip" data-subword="${esc(t.token)}">
+                <span>${esc(t.token)}</span>
+                ${t.summary ? `<small>${esc(t.summary.slice(0, 14))}</small>` : ""}
+              </button>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    // Highlighted Built-in / Custom Tech Glossary
+    if (data.techEntry) {
+      const srcBadge = data.techEntry.source === "custom" ? "⭐ 自定义项目术语" : "💻 专业技术词库";
+      html += `
+        <div class="tech-card">
+          <div class="tech-card-head">
+            <span class="domain-tag">${esc(data.techEntry.domain || "专业术语")}</span>
+            <span style="font-size:11.5px;color:var(--accent);font-weight:600;">${srcBadge}</span>
+          </div>
+          <div class="tech-summary">${esc(data.techEntry.summary)}</div>
+          ${data.techEntry.details?.length ? `
+            <ul class="tech-details">
+              ${data.techEntry.details.map((d) => `<li>${esc(d)}</li>`).join("")}
+            </ul>
+          ` : ""}
+          ${data.techEntry.examples?.length ? `
+            <div class="tag-row">
+              ${data.techEntry.examples.map((ex) => `<span class="mini-tag">${esc(ex)}</span>`).join("")}
+            </div>
+          ` : ""}
+        </div>
+      `;
+    }
+
+    // Academic Domain-specific Definitions (Youdao Special)
+    if (Array.isArray(data.domainDefs) && data.domainDefs.length > 0) {
+      html += `
+        <div class="section">
+          <div class="section-title">📚 学术与行业专业释义</div>
+          ${data.domainDefs.map((d) => `
+            <div class="major-row">
+              <span class="major-badge">${esc(d.major)}</span>
+              <span class="major-text">${esc(d.meanings.join("；"))}</span>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    // Standard Chinese Definitions
+    if (Array.isArray(data.basicDefs) && data.basicDefs.length > 0) {
+      html += `
+        <div class="section">
+          <div class="section-title">📖 通用中文释义</div>
+          <ul class="def-list">
+            ${data.basicDefs.map((line) => `<li>${esc(line)}</li>`).join("")}
+          </ul>
+          ${data.wordForms?.length ? `
+            <div class="tag-row">
+              ${data.wordForms.map((w) => `<span class="mini-tag">${esc(w.name)}: <b>${esc(w.value)}</b></span>`).join("")}
+            </div>
+          ` : ""}
+          ${data.examTags?.length ? `
+            <div class="tag-row">
+              ${data.examTags.map((t) => `<span class="mini-tag">${esc(t)}</span>`).join("")}
+            </div>
+          ` : ""}
+        </div>
+      `;
+    }
+
+    // Web / Industry translations when basicDefs absent or short
+    if (Array.isArray(data.webTrans) && data.webTrans.length > 0 && !data.techEntry) {
+      html += `
+        <div class="section">
+          <div class="section-title">🌐 行业与网络常用译法</div>
+          <div class="tag-row" style="margin-top:0;">
+            ${data.webTrans.map((w) => `<span class="mini-tag">${esc(w)}</span>`).join("")}
+          </div>
+        </div>
+      `;
+    }
+
+    // Technical Phrases
+    if (Array.isArray(data.phrases) && data.phrases.length > 0) {
+      html += `
+        <div class="section">
+          <div class="section-title">🔗 常见技术词组搭配</div>
+          <ul class="def-list">
+            ${data.phrases.map((p) => `<li><strong>${esc(p.en)}</strong> — <span style="color:var(--text-secondary)">${esc(p.zh)}</span></li>`).join("")}
+          </ul>
+        </div>
+      `;
+    }
+
+    // Bilingual examples
+    if (Array.isArray(data.examples) && data.examples.length > 0) {
+      html += `
+        <div class="section">
+          <div class="section-title">💬 双语例句</div>
+          ${data.examples.map((ex) => `
+            <div class="example-item">
+              <div class="example-en">${esc(ex.en)}</div>
+              <div class="example-zh">${esc(ex.zh)}</div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    // FreeDict English-English & Synonyms
+    if (Array.isArray(data.enDefs) && data.enDefs.length > 0) {
+      html += `
+        <div class="section">
+          <div class="section-title">🔤 英英权威释义 (Free Dictionary)</div>
+          <ul class="def-list">
+            ${data.enDefs.map((e) => `<li><span class="mini-tag">${esc(e.pos)}</span> ${esc(e.def)}</li>`).join("")}
+          </ul>
+          ${data.synonyms?.length ? `
+            <div class="tag-row">
+              <span style="font-size:11.5px;color:var(--text-tertiary);">近义词：</span>
+              ${data.synonyms.map((s) => `<button class="token-chip" data-subword="${esc(s)}" style="padding:2px 7px;">${esc(s)}</button>`).join("")}
+            </div>
+          ` : ""}
+        </div>
+      `;
+    }
+
+    // Wikipedia Encyclopedia Card (Chinese translation + original title + link)
+    if (data.wiki && (data.wiki.zhExtract || data.wiki.extract)) {
+      html += `
+        <div class="section">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span class="section-title" style="margin:0;color:var(--accent);">百科全书 · ${esc(data.wiki.title || "Wikipedia")}</span>
+            ${data.wiki.url ? `<button class="icon-btn" data-open-url="${esc(data.wiki.url)}">Wiki ↗</button>` : ""}
+          </div>
+          ${data.wiki.description ? `<div style="font-size:12px;color:var(--text-tertiary);margin-bottom:5px;">${esc(data.wiki.description)}</div>` : ""}
+          <p style="margin:0;font-size:13px;color:var(--text-primary);">${esc(data.wiki.zhExtract || data.wiki.extract)}</p>
+        </div>
+      `;
+    }
+
+    // MDN Web Docs Card
+    if (data.mdn?.summary) {
+      html += `
+        <div class="section">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span class="section-title" style="margin:0;color:var(--accent);">MDN 文档 · ${esc(data.mdn.title || "")}</span>
+            ${data.mdn.url ? `<button class="icon-btn" data-open-url="${esc(data.mdn.url)}">MDN ↗</button>` : ""}
+          </div>
+          <p style="margin:0;font-size:13px;color:var(--text-primary);">${esc(data.mdn.summary)}</p>
+        </div>
+      `;
+    }
+
+    // Etymology
+    if (data.etymology) {
+      html += `
+        <div class="section">
+          <div class="section-title">🧬 词根词源记忆</div>
+          <p style="margin:0;font-size:12.5px;color:var(--text-secondary);">${esc(data.etymology)}</p>
+        </div>
+      `;
+    }
+
+    html += `
+      <div class="source-footer">
+        <span>词源：${esc((data.sources || []).join(" · ") || "本地解析")}${data.fromCache ? "（已缓存）" : ""}</span>
+        <button id="refreshWordBtn" class="icon-btn" title="强制刷新在线词库">↻ 刷新</button>
+      </div>
+    `;
+
+    $("lookupContent").innerHTML = html;
+
+    $("playUkBtn")?.addEventListener("click", (e) => playAudio(data.word, "uk", e.currentTarget));
+    $("playUsBtn")?.addEventListener("click", (e) => playAudio(data.word, "us", e.currentTarget));
+    $("rateToggleBtn")?.addEventListener("click", async () => {
+      const nextRate = Number(appState.settings.playbackRate) < 0.9 ? 1.0 : 0.75;
+      await updateSettings({ playbackRate: nextRate });
+      renderLookup(currentLookup);
+      toast(nextRate < 0.9 ? "已切换 0.75x 慢速跟读" : "已切换 1.0x 原速");
+    });
+    $("starWordBtn")?.addEventListener("click", async () => {
+      const out = await callTool("dict_vocab", {
+        action: "toggle",
+        entry: {
+          word: data.word,
+          display: data.display,
+          summary: data.summary,
+          domain: data.domain,
+          uk: data.ukPhone,
+          us: data.usPhone,
+        },
+      });
+      appState.vocab = out?.vocab || appState.vocab;
+      currentLookup.saved = Boolean(out?.saved);
+      syncControlsUI();
+      renderVocab();
+      renderLookup(currentLookup);
+      toast(out?.saved ? "已加入生词本" : "已移出生词本");
+    });
+    $("backParentBtn")?.addEventListener("click", () => {
+      if (navStack.length > 0) {
+        const prev = navStack.pop();
+        $("searchInput").value = prev.display || prev.word || "";
+        renderLookup(prev);
+      }
+    });
+    $("refreshWordBtn")?.addEventListener("click", () => doLookup(data.word, { skipCache: true, keepStack: true }));
+    $("lookupContent").querySelectorAll("[data-subword]").forEach((el) => {
+      el.addEventListener("click", () => {
+        if (currentLookup?.ok) navStack.push(currentLookup);
+        doLookup(el.dataset.subword, { keepStack: true });
+      });
+    });
+    $("lookupContent").querySelectorAll("[data-open-url]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const u = el.dataset.openUrl;
+        if (!u) return;
+        rpc("ui/open-link", { url: u }).catch(() => { try { window.open(u, "_blank"); } catch {} });
+      });
+    });
+  }
+
+  function renderVocab() {
+    const list = appState.vocab || [];
+    if (!list.length) {
+      $("vocabList").innerHTML = `<div class="section"><p style="margin:0;color:var(--text-tertiary);">生词本还是空的，查词时点击右上角「☆ 生词本」即可收藏重点专业词汇。</p></div>`;
+      return;
+    }
+    $("vocabList").innerHTML = list.map((item) => `
+      <div class="list-item" data-open="${esc(item.word)}">
+        <div class="list-main">
+          <div class="list-word">
+            <span>${esc(item.display || item.word)}</span>
+            ${item.domain ? `<span class="mini-tag">${esc(item.domain)}</span>` : ""}
+          </div>
+          <div class="list-sum">${esc(item.summary)}</div>
+        </div>
+        <button class="icon-btn" data-speak-us="${esc(item.word)}" title="播美式发音">🔊</button>
+      </div>
+    `).join("");
+    bindListActions($("vocabList"));
+  }
+
+  function renderHistory() {
+    const list = appState.history || [];
+    if (!list.length) {
+      $("historyList").innerHTML = `<div class="section"><p style="margin:0;color:var(--text-tertiary);">暂无查词历史。</p></div>`;
+      return;
+    }
+    $("historyList").innerHTML = list.map((item) => `
+      <div class="list-item" data-open="${esc(item.word)}">
+        <div class="list-main">
+          <div class="list-word">
+            <span>${esc(item.display || item.word)}</span>
+            ${item.domain ? `<span class="mini-tag">${esc(item.domain)}</span>` : ""}
+          </div>
+          <div class="list-sum">${esc(item.summary)}</div>
+        </div>
+        <button class="icon-btn" data-speak-us="${esc(item.word)}" title="播美式发音">🔊</button>
+      </div>
+    `).join("");
+    bindListActions($("historyList"));
+  }
+
+  function bindListActions(container) {
+    container.querySelectorAll("[data-open]").forEach((el) => {
+      el.addEventListener("click", (e) => {
+        if (e.target.closest("[data-speak-us]")) return;
+        switchTab("lookup");
+        doLookup(el.dataset.open);
+      });
+    });
+    container.querySelectorAll("[data-speak-us]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        playAudio(btn.dataset.speakUs, "us", btn);
+      });
+    });
+  }
+
+  async function loadGlossary() {
+    const res = await callTool("dict_glossary", { action: "list" });
+    if (res) {
+      appState.customGlossary = res.customGlossary || {};
+      appState.builtinGlossary = res.builtin || [];
+      renderGlossary();
+    }
+  }
+
+  function renderGlossary() {
+    const q = ($("glossaryFilter").value || "").trim().toLowerCase();
+    const customItems = Object.entries(appState.customGlossary || {}).map(([k, v]) => ({ key: k, ...v, custom: true }));
+    const all = [...customItems, ...(appState.builtinGlossary || [])];
+    const filtered = q
+      ? all.filter((it) =>
+          String(it.display || it.key).toLowerCase().includes(q) ||
+          String(it.summary || "").toLowerCase().includes(q) ||
+          String(it.domain || "").toLowerCase().includes(q) ||
+          String(it.fullName || "").toLowerCase().includes(q)
+        )
+      : all;
+
+    if (!filtered.length) {
+      $("glossaryList").innerHTML = `<div class="section"><p style="margin:0;color:var(--text-tertiary);">没有匹配的术语。</p></div>`;
+      return;
+    }
+
+    $("glossaryList").innerHTML = filtered.slice(0, 120).map((it) => `
+      <div class="list-item" data-open="${esc(it.display || it.key)}">
+        <div class="list-main">
+          <div class="list-word">
+            <span>${esc(it.display || it.key)}</span>
+            <span class="mini-tag">${esc(it.domain || "专业术语")}</span>
+            ${it.custom ? `<span class="mini-tag" style="background:var(--warn-bg);color:var(--warn-fg);">自定义</span>` : ""}
+          </div>
+          <div class="list-sum">${esc(it.summary)}</div>
+        </div>
+        ${it.custom ? `<button class="icon-btn" data-del-custom="${esc(it.key)}">删除</button>` : `<button class="icon-btn" data-speak-us="${esc(it.display || it.key)}">🔊</button>`}
+      </div>
+    `).join("");
+
+    bindListActions($("glossaryList"));
+    $("glossaryList").querySelectorAll("[data-del-custom]").forEach((btn) => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const out = await callTool("dict_glossary", { action: "delete", word: btn.dataset.delCustom });
+        appState.customGlossary = out?.customGlossary || {};
+        renderGlossary();
+        toast("已删除自定义术语");
+      });
+    });
+  }
+
+  async function doLookup(word, opts = {}) {
+    const q = String(word || "").trim();
+    if (!q) return;
+    if (!opts.keepStack) navStack.length = 0;
+    $("searchInput").value = q;
+    $("clearBtn").classList.add("show");
+    $("suggestList").classList.remove("show");
+    switchTab("lookup");
+    $("lookupContent").innerHTML = `<div class="section"><p style="margin:0;color:var(--text-tertiary);">正在查询 <b>${esc(q)}</b>...</p></div>`;
+    try {
+      const res = await callTool("dict_lookup", { word: q, skipCache: Boolean(opts.skipCache) });
+      if (res?.history) {
+        appState.history = res.history;
+        renderHistory();
+      }
+      if (res?.lookup) {
+        renderLookup(res.lookup);
+        const ap = appState.settings.autoPlay;
+        if (ap === "uk" || ap === "us") {
+          void playAudio(res.lookup.word, ap, $(ap === "uk" ? "playUkBtn" : "playUsBtn"));
+        }
+      }
+    } catch (err) {
+      $("lookupContent").innerHTML = `<div class="section"><p style="margin:0;color:var(--danger-fg);">查询出错：${esc(err?.message || err)}</p></div>`;
+    }
+  }
+
+  async function updateSettings(patch) {
+    const res = await callTool("dict_settings", { patch });
+    if (res?.settings) appState.settings = res.settings;
+    if (res?.helper) appState.helper = res.helper;
+    syncControlsUI();
+    ensurePolling();
+  }
+
+  function ensurePolling() {
+    const needPoll = Boolean(appState.settings.desktopPopup);
+    if (!needPoll) {
+      if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+      return;
+    }
+    if (pollTimer) return;
+    pollTimer = setInterval(async () => {
+      if (!connected) return;
+      try {
+        const isVisible = document.visibilityState === "visible" && window.innerWidth > 40 && window.innerHeight > 40;
+        const res = await callTool("dict_poll", { sinceSeq: lastSeq, sinceId: lastEventId, visible: isVisible });
+        if (!res) return;
+        if (res.helper) {
+          appState.helper = res.helper;
+          syncControlsUI();
+        }
+        if (typeof res.eventSeq === "number") lastSeq = res.eventSeq;
+        if (typeof res.eventId === "string" && res.eventId) lastEventId = res.eventId;
+        if (res.captured && res.lookup) {
+          if (res.history) {
+            appState.history = res.history;
+            renderHistory();
+          }
+          $("searchInput").value = res.lookup.display || res.captured.word;
+          $("clearBtn").classList.add("show");
+          navStack.length = 0;
+          switchTab("lookup");
+          renderLookup(res.lookup);
+          const ap = appState.settings.autoPlay;
+          if (ap === "uk" || ap === "us") {
+            void playAudio(res.lookup.word, ap, $(ap === "uk" ? "playUkBtn" : "playUsBtn"));
+          }
+        }
+      } catch {
+        // silent retry next tick
+      }
+    }, 280);
+  }
+
+  function hydrateFromServer(sc) {
+    if (sc.settings) appState.settings = sc.settings;
+    if (sc.history) appState.history = sc.history;
+    if (sc.vocab) appState.vocab = sc.vocab;
+    if (sc.customGlossary) appState.customGlossary = sc.customGlossary;
+    if (sc.helper) appState.helper = sc.helper;
+    if (typeof sc.eventSeq === "number") lastSeq = sc.eventSeq;
+    if (sc.lastCapturedEvent?.id) lastEventId = sc.lastCapturedEvent.id;
+    syncControlsUI();
+    renderVocab();
+    renderHistory();
+    if (sc.initialLookup) {
+      $("searchInput").value = sc.initialLookup.display || sc.initialLookup.word || "";
+      $("clearBtn").classList.add("show");
+      renderLookup(sc.initialLookup);
+    }
+    ensurePolling();
+  }
+
+  function switchTab(name) {
+    document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+    document.querySelectorAll(".pane").forEach((p) => p.classList.toggle("active", p.id === `pane-${name}`));
+    if (name === "glossary" && appState.builtinGlossary.length === 0 && connected) {
+      void loadGlossary();
+    }
+  }
+
+  // Event bindings
+  document.querySelectorAll(".tab").forEach((tab) => {
+    tab.addEventListener("click", () => switchTab(tab.dataset.tab));
+  });
+
+  $("searchBtn").addEventListener("click", () => doLookup($("searchInput").value));
+  $("clearBtn").addEventListener("click", () => {
+    $("searchInput").value = "";
+    $("clearBtn").classList.remove("show");
+    $("suggestList").classList.remove("show");
+    $("searchInput").focus();
+  });
+
+  $("searchInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      doLookup($("searchInput").value);
+    } else if (e.key === "Escape") {
+      $("suggestList").classList.remove("show");
+    }
+  });
+
+  $("searchInput").addEventListener("input", () => {
+    const val = $("searchInput").value.trim();
+    $("clearBtn").classList.toggle("show", Boolean(val));
+    clearTimeout(suggestTimer);
+    if (!val || val.length < 2) {
+      $("suggestList").classList.remove("show");
+      return;
+    }
+    suggestTimer = setTimeout(async () => {
+      if (!connected) return;
+      try {
+        const res = await callTool("dict_suggest", { prefix: val });
+        const items = res?.items || [];
+        if (!items.length) {
+          $("suggestList").classList.remove("show");
+          return;
+        }
+        $("suggestList").innerHTML = items.map((it) => `
+          <div class="suggest-item" data-pick="${esc(it.word)}">
+            <span class="suggest-word">${it.isTech ? "💻 " : ""}${esc(it.word)}</span>
+            <span class="suggest-sum">${esc(it.summary)}</span>
+          </div>
+        `).join("");
+        $("suggestList").classList.add("show");
+        $("suggestList").querySelectorAll("[data-pick]").forEach((el) => {
+          el.addEventListener("click", () => doLookup(el.dataset.pick));
+        });
+      } catch {}
+    }, 220);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".search-wrap")) $("suggestList").classList.remove("show");
+  });
+
+  // Global panel keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    if (document.activeElement && ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+    if (e.key === "/") {
+      e.preventDefault();
+      $("searchInput").focus();
+    } else if (e.key === "1" && currentLookup?.ok) {
+      playAudio(currentLookup.word, "uk", $("playUkBtn"));
+    } else if (e.key === "2" && currentLookup?.ok) {
+      playAudio(currentLookup.word, "us", $("playUsBtn"));
+    }
+  });
+
+  $("popupToggle").addEventListener("click", async () => {
+    const next = !appState.settings.desktopPopup;
+    await updateSettings({ desktopPopup: next });
+    const hk = appState.settings.hotkey || "Alt+Q";
+    toast(next ? `已开启：框选英文按 ${hk} 直接在本右侧栏查词` : "已关闭全局划词监听");
+  });
+
+  $("modeQuickBtn").addEventListener("click", async () => {
+    const cur = appState.settings.mouseSelectMode || "badge";
+    const nextMode = cur === "badge" ? "hotkey" : "badge";
+    await updateSettings({ desktopPopup: true, mouseSelectMode: nextMode });
+    const hk = appState.settings.hotkey || "Alt+Q";
+    toast(nextMode === "badge" ? `已开启框选浮条 + ${hk}（直达右侧栏）` : `已切换为纯快捷键 ${hk}（无浮条）`);
+  });
+
+  $("clearHistoryBtn").addEventListener("click", async () => {
+    const res = await callTool("dict_history", { action: "clear" });
+    appState.history = res?.history || [];
+    renderHistory();
+    toast("历史记录已清空");
+  });
+
+  $("saveCustomTermBtn").addEventListener("click", async () => {
+    const word = $("ctWord").value.trim();
+    const summary = $("ctSummary").value.trim();
+    if (!word || !summary) {
+      toast("请至少填写术语英文和一句中文释义");
+      return;
+    }
+    const res = await callTool("dict_glossary", {
+      action: "upsert",
+      term: {
+        word,
+        display: word,
+        domain: $("ctDomain").value.trim() || "自定义术语",
+        fullName: $("ctFull").value.trim(),
+        summary,
+        details: $("ctDetails").value.trim(),
+      },
+    });
+    if (res?.ok) {
+      appState.customGlossary = res.customGlossary || {};
+      appState.builtinGlossary = res.builtin || appState.builtinGlossary;
+      $("ctWord").value = "";
+      $("ctFull").value = "";
+      $("ctSummary").value = "";
+      $("ctDetails").value = "";
+      renderGlossary();
+      toast(`已保存自定义术语：${word}`);
+    }
+  });
+
+  $("glossaryFilter").addEventListener("input", () => renderGlossary());
+
+  $("setAutoPlay").addEventListener("change", (e) => updateSettings({ autoPlay: e.target.value }));
+  $("setRate").addEventListener("change", (e) => updateSettings({ playbackRate: Number(e.target.value) }));
+  $("setMouseMode").addEventListener("change", (e) => updateSettings({ mouseSelectMode: e.target.value }));
+  $("setHotkey").addEventListener("change", (e) => updateSettings({ hotkey: e.target.value }));
+  $("setPopupTheme").addEventListener("change", (e) => updateSettings({ popupTheme: e.target.value }));
+
+  async function init() {
+    renderDemoChips();
+    try {
+      const res = await rpc("ui/initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        appInfo: { name: "agy-tech-dict", version: "1.0.0" },
+        appCapabilities: {},
+      });
+      if (res && res.hostContext) applyHostContext(res.hostContext);
+      postToHost({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    } catch {
+      // standalone preview fallback
+    }
+    connected = true;
+    try {
+      const state = await callTool("open_tech_dict", {});
+      if (state) hydrateFromServer(state);
+    } catch {
+      syncControlsUI();
+    }
+  }
+
+  void init();
+})();
+</script>
+</body>
+</html>
