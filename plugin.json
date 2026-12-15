@@ -1,14 +1,14 @@
 {
   "name": "agy-tech-dict",
-  "displayName": "AGY 专业词典与技术百科 (TechDict)",
-  "version": "1.2.0",
-  "description": "零额度消耗的程序员翻译与技术百科插件：支持框选浮条与无冲突 Alt+Q 快捷键、贴边滑出式右侧栏、纯正英式/美式真人发音，融合 250+ AI/软件/硬件专业术语库、有道学术词典、Wikipedia 技术百科（自动中文译文）与 MDN 中文文档。",
+  "displayName": "AGY 专业词典 (TechDict)",
+  "version": "1.2.1",
+  "description": "零额度消耗的 Antigravity 专业英语词典与技术百科插件，支持英/美真人发音、划词查词、复合词拆解与 Wikipedia/MDN 参考。",
   "author": "205053kyz",
   "repository": "https://github.com/205053kyz/agy-tech-dict",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "在右侧栏打开专业词典面板",
-    "帮我在专业词典中查询 Antigravity、Harness 和 CORS 的技术百科",
+    "帮我在专业词典中查询 Antigravity、Harness 和 CORS",
     "打开专业词典查看我的生词本与自定义术语库"
   ]
 }

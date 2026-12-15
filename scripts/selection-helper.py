@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
 """
-AGY TechDict - Antigravity-Native Right-Docked Drawer & Selection Bridge.
-- When Antigravity's native right-side '专业词典' tab is open and visible, Alt+Q / pill updates it in place.
-- When the user is in a clean full-screen workspace (native tab closed/unopened), Alt+Q / pill
-  instantly docks a borderless Antigravity-styled drawer flush against the foreground window's
-  right inner edge (below the titlebar), with a draggable left splitter border, smooth scroll,
-  UK/US MP3 pronunciation, compound translation, parent/child back navigation, and instant
-  dismiss on click-outside / Esc / Alt+Q.
+AGY TechDict - Antigravity-Only Right-Docked Drawer & Selection Bridge.
+Strictly scoped to Antigravity windows (never triggers or lingers in other apps).
 """
 
 import argparse
@@ -202,14 +197,19 @@ def get_window_bounds(hwnd):
     return None
 
 
-def get_process_name_for_hwnd(hwnd) -> str:
+def get_hwnd_pid(hwnd) -> int:
     if not hwnd:
-        return ""
+        return 0
     pid = wintypes.DWORD(0)
     user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    if not pid.value:
+    return int(pid.value)
+
+
+def get_process_name_for_hwnd(hwnd) -> str:
+    pid_val = get_hwnd_pid(hwnd)
+    if not pid_val:
         return ""
-    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+    h = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid_val)
     if not h:
         return ""
     try:
@@ -220,6 +220,16 @@ def get_process_name_for_hwnd(hwnd) -> str:
     finally:
         kernel32.CloseHandle(h)
     return ""
+
+
+def is_antigravity_hwnd(hwnd) -> bool:
+    """Strictly check whether hwnd belongs to Antigravity.exe."""
+    return "antigravity" in get_process_name_for_hwnd(hwnd)
+
+
+def is_own_hwnd(hwnd) -> bool:
+    """Check whether hwnd belongs to this helper process (drawer or pill)."""
+    return bool(hwnd) and get_hwnd_pid(hwnd) == os.getpid()
 
 
 def send_ctrl_shift_b(target_hwnd=None):
@@ -500,6 +510,7 @@ class SelectionSidePaneBridge:
 
         self._start_monitors()
         self.root.after(40, self._process_events)
+        self.root.after(350, self._check_foreground_scope)
         self.root.after(2000, self._check_parent)
 
     def _parse_hotkey(self, spec: str):
@@ -577,6 +588,16 @@ class SelectionSidePaneBridge:
 
         threading.Thread(target=_win32_loop, daemon=True).start()
 
+    def _check_foreground_scope(self):
+        """Auto-hide drawer/pill whenever the user switches away from Antigravity to another app."""
+        if self._running and (self.drawer_win or self.badge_win) and not self.interacting:
+            fg = user32.GetForegroundWindow()
+            if fg and not is_antigravity_hwnd(fg) and not is_own_hwnd(fg):
+                self._hide_badge()
+                self._hide_drawer()
+        if self._running:
+            self.root.after(350, self._check_foreground_scope)
+
     def _check_parent(self):
         if not is_parent_alive(self.args.parent_pid):
             self._running = False
@@ -612,22 +633,26 @@ class SelectionSidePaneBridge:
 
     def _handle_hotkey(self):
         fg_hwnd = user32.GetForegroundWindow()
-        fg_proc = get_process_name_for_hwnd(fg_hwnd)
-        # Preserve host window bounds (if focus is currently inside our own drawer, reuse last_host_hwnd)
-        if fg_proc and "python" not in fg_proc:
+        in_agy = is_antigravity_hwnd(fg_hwnd)
+        in_own = is_own_hwnd(fg_hwnd)
+        # Strictly ignore hotkey outside Antigravity (never interferes with other apps!)
+        if not in_agy and not in_own:
+            return
+        if in_agy:
             self.last_host_hwnd = fg_hwnd
-        host_hwnd = self.last_host_hwnd or fg_hwnd
+        host_hwnd = self.last_host_hwnd
+        if not host_hwnd or not is_antigravity_hwnd(host_hwnd):
+            return
         host_bounds = get_window_bounds(host_hwnd)
         drawer_open = self.drawer_win is not None
 
         def _worker():
             word = capture_selected_text()
             if not word:
-                # No word selected -> toggle off drawer (or native side panel if visible!)
                 if drawer_open:
                     self.events.put(("hide_drawer",))
                     return
-                if "antigravity" in fg_proc:
+                if in_agy:
                     try:
                         h = self.bridge.health()
                         if h and h.get("sidePaneVisible"):
@@ -640,10 +665,8 @@ class SelectionSidePaneBridge:
                 res = self.bridge.lookup(word, source="hotkey")
                 if not res or not res.get("ok"):
                     return
-                # If Antigravity's native right side pane is ALREADY visible, let it update cleanly in place!
                 if res.get("sidePaneVisible"):
                     return
-                # Otherwise immediately slide out our Antigravity-docked right drawer!
                 self.nav_stack.clear()
                 self.events.put(("show_drawer", res, host_bounds))
             except Exception:
@@ -653,12 +676,16 @@ class SelectionSidePaneBridge:
 
     def _capture_and_show_badge(self, x: int, y: int):
         fg_hwnd = user32.GetForegroundWindow()
-        fg_proc = get_process_name_for_hwnd(fg_hwnd)
-        if fg_proc and "python" not in fg_proc:
-            self.last_host_hwnd = fg_hwnd
+        # Strictly scoped to Antigravity only: ignore mouse selections in all other Windows apps
+        if not is_antigravity_hwnd(fg_hwnd):
+            return
+        self.last_host_hwnd = fg_hwnd
 
         def _worker():
             time.sleep(0.055)
+            # Re-verify Antigravity is still foreground before reading selection
+            if not is_antigravity_hwnd(user32.GetForegroundWindow()):
+                return
             word = capture_selected_text()
             if not word:
                 return
