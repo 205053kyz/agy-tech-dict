@@ -1,5 +1,7 @@
 # AGY 专业词典 (TechDict)
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
 专为 Google Antigravity 打造的专业英语词典与技术百科插件，仅在 Antigravity 内生效，不消耗大模型额度。
 
 ## 核心功能
@@ -23,3 +25,7 @@
 ```powershell
 git clone https://github.com/205053kyz/agy-tech-dict.git "$env:USERPROFILE\.gemini\config\plugins\agy-tech-dict"
 ```
+
+## 许可证
+
+本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（SPDX: `LicenseRef-MITNC-1.0`）发布。
