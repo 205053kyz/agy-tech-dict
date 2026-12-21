@@ -1056,6 +1056,24 @@
       `;
     }
 
+    // GitHub Open-Source Project Card (for emerging tools / AI frameworks / acronyms)
+    if (data.github && (data.github.zhDescription || data.github.description)) {
+      const gh = data.github;
+      const stars = Number(gh.stars || 0);
+      const starStr = stars >= 1000 ? `★ ${(stars / 1000).toFixed(1)}k` : (stars > 0 ? `★ ${stars}` : "");
+      html += `
+        <div class="tech-card">
+          <div class="tech-card-head">
+            <span class="domain-tag">GitHub 开源项目${starStr ? " · " + starStr : ""}</span>
+            ${gh.url ? `<button class="icon-btn" data-open-url="${esc(gh.url)}">GitHub ↗</button>` : ""}
+          </div>
+          <div style="font-size:12px;color:var(--accent);font-family:var(--font-mono);margin-bottom:4px;">${esc(gh.fullName || gh.name)}${gh.language ? ` · ${esc(gh.language)}` : ""}</div>
+          <div class="tech-summary">${esc(gh.zhDescription || gh.description)}</div>
+          ${gh.description && gh.zhDescription && gh.description !== gh.zhDescription ? `<div style="font-size:12.5px;color:var(--text-secondary);">${esc(gh.description)}</div>` : ""}
+        </div>
+      `;
+    }
+
     // Academic Domain-specific Definitions (Youdao Special)
     if (Array.isArray(data.domainDefs) && data.domainDefs.length > 0) {
       html += `
@@ -1160,6 +1178,20 @@
           </div>
           ${data.wiki.description ? `<div style="font-size:12px;color:var(--text-tertiary);margin-bottom:5px;">${esc(data.wiki.description)}</div>` : ""}
           <p style="margin:0;font-size:13px;color:var(--text-primary);">${esc(data.wiki.zhExtract || data.wiki.extract)}</p>
+        </div>
+      `;
+    }
+
+    // Wikidata Academic / Entity Card
+    if (data.wikidata && (data.wikidata.zhDescription || data.wikidata.label)) {
+      html += `
+        <div class="section">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span class="section-title" style="margin:0;color:var(--accent);">学术 / 实体缩写 · Wikidata</span>
+            ${data.wikidata.url ? `<button class="icon-btn" data-open-url="${esc(data.wikidata.url)}">Wikidata ↗</button>` : ""}
+          </div>
+          <p style="margin:0 0 4px;font-size:13px;font-weight:600;color:var(--text-primary);">${esc(data.wikidata.zhDescription || data.wikidata.label)}</p>
+          ${data.wikidata.label ? `<div style="font-size:12px;color:var(--text-tertiary);">${esc(data.wikidata.label)}</div>` : ""}
         </div>
       `;
     }

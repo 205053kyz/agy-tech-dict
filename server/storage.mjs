@@ -20,6 +20,7 @@ const MAX_VOCAB = 500;
 const MAX_CACHE = 600;
 const MAX_AUDIO_FILES = 300;
 const CACHE_TTL_MS = 30 * 24 * 3600 * 1000;
+const CACHE_VERSION = 2;
 
 function atomicWriteJson(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -190,13 +191,14 @@ export function createStorage(dataDir) {
     const cache = readJsonSafe(paths.dictCache, {});
     const item = cache[key];
     if (!item || typeof item !== 'object') return null;
+    if (item.v !== CACHE_VERSION) return null;
     if (Date.now() - (item.cachedAt || 0) > CACHE_TTL_MS) return null;
     return item.data || null;
   }
 
   function setCachedDict(key, data) {
     const cache = readJsonSafe(paths.dictCache, {});
-    cache[key] = { cachedAt: Date.now(), data };
+    cache[key] = { v: CACHE_VERSION, cachedAt: Date.now(), data };
     const keys = Object.keys(cache);
     if (keys.length > MAX_CACHE) {
       keys

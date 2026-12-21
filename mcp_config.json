@@ -3,7 +3,7 @@
     "tech-dict": {
       "command": "node",
       "args": [
-        "${PLUGIN_ROOT}/server/index.mjs",
+        "${PLUGIN_ROOT}/server/launcher.mjs",
         "--data-dir=${PLUGIN_DATA}"
       ]
     }

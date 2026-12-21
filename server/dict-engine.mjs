@@ -21,8 +21,13 @@ const TECH_MAJOR_PRIORITY = [
 ];
 
 const FETCH_HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AGY-TechDict/1.1',
+  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AGY-TechDict/1.3',
   'Accept': 'application/json, text/plain, */*',
+};
+
+const GITHUB_HEADERS = {
+  'User-Agent': 'AGY-TechDict/1.3',
+  'Accept': 'application/vnd.github+json',
 };
 
 function loadBuiltinGlossary() {
@@ -324,16 +329,62 @@ async function fetchFreeDict(word) {
   };
 }
 
-const TECH_DESC_RE = /\b(software|programming|computing|computer|protocol|network|framework|library|database|language|algorithm|api|ai|artificial intelligence|platform|operating system|browser|hardware|processor|cloud|cryptograph|web|server|tool|ide|developer|model|neural|google|microsoft|meta|amazon|linux|windows|apple|open[- ]source)\b/i;
+const TECH_DESC_RE = /\b(software|programming|computing|computer|protocol|network|framework|library|database|language|algorithm|api|ai|artificial intelligence|machine learning|deep learning|diffusion|transformer|llm|gpu|nvidia|cuda|inference|quantization|fine-tuning|reinforcement learning|platform|operating system|browser|hardware|processor|cloud|cryptograph|web|server|tool|ide|developer|model|neural|google|microsoft|meta|amazon|openai|anthropic|deepseek|stability|hugging face|linux|windows|apple|open[- ]source)\b/i;
+
+function escapeRegExp(s) {
+  return String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function looksLikeTechTermOrAcronym(word) {
+  const s = String(word || '').trim();
+  if (!s || s.length < 2 || s.length > 42) return false;
+  if (/\s/.test(s)) return false;
+  // All-caps acronyms (SDXL, GRPO, GGUF, GCP), mixed-case tech names (ComfyUI, vLLM, SGLang, DeepGEMM),
+  // versioned/numeric tech terms (FP8, BF16, K8s, A100, H200, SD3, Llama3), or dotted/hyphenated tech tools
+  if (/^[A-Z][A-Z0-9.+/-]{1,12}$/.test(s)) return true;
+  if (/[a-z][A-Z]/.test(s) || /[A-Z]{2,}[a-z]/.test(s)) return true;
+  if (/[A-Za-z]\d|\d[A-Za-z]/.test(s)) return true;
+  if (/[.\-/]/.test(s)) return true;
+  return false;
+}
+
+function extractAcronymExpansion(word, text, allowColonPrefix = false) {
+  const src = String(text || '').trim();
+  const w = String(word || '').trim();
+  if (!src || !w || w.length < 2 || w.length > 12) return '';
+  const esc = escapeRegExp(w);
+  const valid = (cand) => {
+    const c = String(cand || '').trim();
+    return c.length > w.length + 3 && c.toLowerCase() !== w.toLowerCase();
+  };
+  // Pattern 1: "Full Term Name (WORD)"
+  const p1 = new RegExp(`([A-Z][A-Za-z0-9\\-]{1,24}(?:\\s+(?:[A-Z][A-Za-z0-9\\-]{0,24}|of|for|in|and|to|with|on|the|by)){1,7})\\s*\\(\\s*${esc}\\s*\\)`, 'i');
+  const m1 = src.match(p1);
+  if (m1 && valid(m1[1])) return m1[1].trim();
+  // Pattern 2: "WORD (Full Term Name)"
+  const p2 = new RegExp(`\\b${esc}\\s*\\(\\s*([A-Z][A-Za-z0-9\\-\\s]{4,72})\\s*\\)`, 'i');
+  const m2 = src.match(p2);
+  if (m2 && valid(m2[1]) && !/^(?:also|see|or|e\.g\.|i\.e\.)/i.test(m2[1])) return m2[1].trim();
+  // Pattern 3: "WORD: Full Paper Title" (used for academic Wikidata labels)
+  if (allowColonPrefix) {
+    const p3 = new RegExp(`^${esc}\\s*[:\\-–—]\\s*([A-Za-z0-9\\-\\s]{6,96})`, 'i');
+    const m3 = src.match(p3);
+    if (m3 && valid(m3[1])) return m3[1].trim();
+  }
+  return '';
+}
 
 async function translateEnToZh(text) {
-  const src = String(text || '').trim().slice(0, 360);
+  const src = String(text || '').trim().slice(0, 380);
   if (!src) return '';
+  // Skip if already mostly Chinese
+  const zhChars = (src.match(/[\u4e00-\u9fff]/g) || []).length;
+  if (zhChars > src.length * 0.35) return src;
   try {
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(src)}`;
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0' },
-      signal: AbortSignal.timeout(2600),
+      signal: AbortSignal.timeout(2800),
     });
     if (!res.ok) return '';
     const j = await res.json();
@@ -348,8 +399,8 @@ async function fetchEnWikiPage(title) {
   try {
     const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/\s+/g, '_'))}`;
     const res = await fetch(url, {
-      headers: { 'User-Agent': 'AGY-TechDict/1.2' },
-      signal: AbortSignal.timeout(2600),
+      headers: { 'User-Agent': 'AGY-TechDict/1.3' },
+      signal: AbortSignal.timeout(2800),
     });
     if (!res.ok) return null;
     const j = await res.json();
@@ -357,7 +408,7 @@ async function fetchEnWikiPage(title) {
     return {
       title: j.title || title,
       description: j.description || '',
-      extract: String(j.extract).slice(0, 340),
+      extract: String(j.extract).slice(0, 360),
       url: j?.content_urls?.desktop?.page || '',
     };
   } catch {
@@ -365,64 +416,203 @@ async function fetchEnWikiPage(title) {
   }
 }
 
-async function searchTechWikiTitle(word) {
+async function searchTechWikiHit(word) {
   try {
-    const q = `${word} software OR computing OR technology OR AI OR protocol`;
-    const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&srlimit=3`;
+    const q = `${word} AI OR software OR model OR computing OR technology OR protocol`;
+    const url = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&srlimit=4`;
     const res = await fetch(url, {
-      headers: { 'User-Agent': 'AGY-TechDict/1.2' },
-      signal: AbortSignal.timeout(2400),
+      headers: { 'User-Agent': 'AGY-TechDict/1.3' },
+      signal: AbortSignal.timeout(2600),
     });
     if (!res.ok) return null;
     const j = await res.json();
     const hits = Array.isArray(j?.query?.search) ? j.query.search : [];
     const lw = word.toLowerCase();
-    for (const hit of hits) {
+    const wordBoundaryRe = new RegExp(`\\b${escapeRegExp(word)}\\b`, 'i');
+
+    let best = null;
+    let bestScore = 0;
+
+    for (let i = 0; i < hits.length; i += 1) {
+      const hit = hits[i];
       const t = String(hit?.title || '');
       const lt = t.toLowerCase();
       const snip = stripHtmlTags(hit?.snippet || '');
-      if (lt.includes(lw) && (TECH_DESC_RE.test(t) || TECH_DESC_RE.test(snip))) {
-        return t;
+      const isTech = TECH_DESC_RE.test(t) || TECH_DESC_RE.test(snip);
+      if (!isTech) continue;
+
+      let score = 0;
+      if (lt === lw) score = 100;
+      else if (lt.includes(lw)) score = 80;
+      else if (wordBoundaryRe.test(snip)) score = 60 - i * 8;
+
+      if (score > bestScore) {
+        bestScore = score;
+        best = { title: t, snippet: snip, directTitleMatch: lt.includes(lw) };
       }
     }
-    return null;
+    return best;
   } catch {
     return null;
   }
 }
 
 async function fetchWikiSummary(word) {
-  // Fetch direct English Wikipedia summary and tech-disambiguated search concurrently
-  const [directRes, techTitleRes] = await Promise.allSettled([
+  const [directRes, techHitRes] = await Promise.allSettled([
     fetchEnWikiPage(word),
-    searchTechWikiTitle(word),
+    searchTechWikiHit(word),
   ]);
 
   const direct = directRes.status === 'fulfilled' ? directRes.value : null;
-  const techTitle = techTitleRes.status === 'fulfilled' ? techTitleRes.value : null;
+  const techHit = techHitRes.status === 'fulfilled' ? techHitRes.value : null;
 
   let chosen = direct;
+  let matchedViaSnippet = false;
+  let snippetHint = '';
+
   const directIsTech = Boolean(
     direct && (TECH_DESC_RE.test(direct.description) || TECH_DESC_RE.test(direct.extract))
   );
 
-  // If direct page is missing or non-tech (e.g. Antigravity -> physics) and a tech Wikipedia page exists (e.g. Google Antigravity), prefer the tech page!
-  if ((!chosen || !directIsTech) && techTitle && techTitle.toLowerCase() !== (direct?.title || '').toLowerCase()) {
-    const techPage = await fetchEnWikiPage(techTitle);
-    if (techPage) chosen = techPage;
+  // Prefer tech-domain Wikipedia page if direct page is missing or non-tech (e.g. Antigravity -> physics, SDXL -> Stable Diffusion, GRPO -> DeepSeek)
+  if ((!chosen || !directIsTech) && techHit && techHit.title.toLowerCase() !== (direct?.title || '').toLowerCase()) {
+    const techPage = await fetchEnWikiPage(techHit.title);
+    if (techPage) {
+      chosen = techPage;
+      matchedViaSnippet = !techHit.directTitleMatch;
+      snippetHint = techHit.snippet || '';
+    }
   }
 
   if (!chosen) return null;
 
-  // Translate English encyclopedia abstract into concise Chinese for fast reading
   const zhExtract = await translateEnToZh(chosen.extract);
+  const inferredFullName = extractAcronymExpansion(word, `${chosen.title} ${chosen.extract} ${snippetHint}`);
+
   return {
-    title: chosen.title,
+    title: matchedViaSnippet ? `${chosen.title}（关联词条）` : chosen.title,
+    rawTitle: chosen.title,
     description: chosen.description,
     extract: chosen.extract,
     zhExtract,
+    inferredFullName,
     url: chosen.url,
   };
+}
+
+async function fetchGithubProject(word) {
+  if (!/^[A-Za-z][A-Za-z0-9_.\-/]{1,34}$/.test(word)) return null;
+  try {
+    const cleanQ = word.replace(/\//g, ' ').trim();
+    const url = `https://api.github.com/search/repositories?q=${encodeURIComponent(`${cleanQ} in:name`)}&sort=stars&per_page=4`;
+    const res = await fetch(url, {
+      headers: GITHUB_HEADERS,
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const items = Array.isArray(j?.items) ? j.items : [];
+    const lw = word.toLowerCase();
+    const normW = lw.replace(/[-_.\s]/g, '');
+
+    let picked = null;
+    for (const repo of items) {
+      const name = String(repo?.name || '');
+      const lname = name.toLowerCase();
+      const normName = lname.replace(/[-_.\s]/g, '');
+      const stars = Number(repo?.stargazers_count || 0);
+      const desc = stripHtmlTags(repo?.description || '');
+      if (!desc) continue;
+
+      const exact = lname === lw || normName === normW;
+      const strongPartial = (lname.includes(lw) || normName.includes(normW)) && stars >= 300;
+      if ((exact && stars >= 30) || strongPartial) {
+        picked = repo;
+        break;
+      }
+    }
+
+    if (!picked) return null;
+
+    const description = stripHtmlTags(picked.description || '').slice(0, 300);
+    const zhDescription = await translateEnToZh(description);
+    const inferredFullName = extractAcronymExpansion(word, description, false);
+
+    return {
+      name: picked.name || word,
+      fullName: picked.full_name || picked.name || word,
+      stars: Number(picked.stargazers_count || 0),
+      language: picked.language || '',
+      topics: Array.isArray(picked.topics) ? picked.topics.slice(0, 5) : [],
+      description,
+      zhDescription,
+      inferredFullName,
+      url: picked.html_url || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function fetchWikidataEntity(word) {
+  if (!word || word.length < 2 || word.length > 40) return null;
+  try {
+    const url = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(word)}&language=en&uselang=zh-cn&format=json&limit=5`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'AGY-TechDict/1.3' },
+      signal: AbortSignal.timeout(2600),
+    });
+    if (!res.ok) return null;
+    const j = await res.json();
+    const list = Array.isArray(j?.search) ? j.search : [];
+    if (!list.length) return null;
+
+    const lw = word.toLowerCase();
+    let best = null;
+    let bestScore = -1;
+
+    for (const item of list) {
+      const label = String(item?.label || '').trim();
+      const desc = String(item?.description || '').trim();
+      const combined = `${label} ${desc}`;
+      if (!label) continue;
+
+      let score = 0;
+      if (/学术文章|论文|scientific article|software|model|protocol|algorithm|framework|computing|ai|人工智能|软件|计算机|协议|标准|算法/i.test(combined)) {
+        score += 50;
+      }
+      if (label.toLowerCase().startsWith(`${lw}:`) || label.toLowerCase().includes(`(${lw})`)) {
+        score += 40;
+      } else if (label.toLowerCase() === lw && desc && !/^organization$/i.test(desc)) {
+        score += 20;
+      }
+      if (TECH_DESC_RE.test(combined)) score += 30;
+
+      if (score > bestScore && score >= 30) {
+        bestScore = score;
+        best = item;
+      }
+    }
+
+    if (!best) return null;
+    const label = String(best.label || '').trim();
+    const desc = String(best.description || '').trim();
+    const zhLabel = await translateEnToZh(label);
+    const zhDesc = desc ? await translateEnToZh(desc) : '';
+    const inferredFullName = extractAcronymExpansion(word, label, true) || (label.toLowerCase() !== lw ? label : '');
+
+    return {
+      id: best.id || '',
+      label,
+      zhLabel,
+      description: desc,
+      zhDescription: zhDesc ? `${zhLabel || label}（${zhDesc}）` : (zhLabel || label),
+      inferredFullName,
+      url: best.concepturi || (best.id ? `https://www.wikidata.org/wiki/${best.id}` : ''),
+    };
+  } catch {
+    return null;
+  }
 }
 
 async function fetchMdnDocs(word) {
@@ -479,10 +669,16 @@ export function createDictEngine(storage) {
       return { ok: false, error: '请输入要查询的英文单词或专业术语' };
     }
 
-    const tokens = opts.skipSubLookup ? [] : splitIdentifier(query);
-    const isCompound = tokens.length >= 2;
-    const spokenPhrase = isCompound ? tokens.join(' ') : query;
     const localTech = findLocalTerm(query);
+    const rawTokens = opts.skipSubLookup ? [] : splitIdentifier(query);
+    const hasExplicitDelimiter = /[_\-./\s]/.test(query);
+    // Avoid breaking known brand/product PascalCase names (e.g. ComfyUI, PyTorch, DeepGEMM) from encyclopedia lookup
+    const isCodeCompound =
+      rawTokens.length >= 2 &&
+      (hasExplicitDelimiter || rawTokens.length >= 3 || (!localTech && !looksLikeTechTermOrAcronym(query)));
+    const tokens = localTech && !hasExplicitDelimiter ? [] : rawTokens;
+    const isCompound = tokens.length >= 2 && (hasExplicitDelimiter || !localTech);
+    const spokenPhrase = isCodeCompound ? tokens.join(' ') : query;
     const cacheKey = query.toLowerCase();
 
     let online = opts.skipCache ? null : storage.getCachedDict(cacheKey);
@@ -493,8 +689,8 @@ export function createDictEngine(storage) {
     }
 
     if (!online) {
-      const queryForOnline = isCompound ? spokenPhrase : query;
-      const runEncyclopedia = !opts.skipSubLookup && !isCompound;
+      const queryForOnline = isCodeCompound ? spokenPhrase : query;
+      const runEncyclopedia = !opts.skipSubLookup && (!isCodeCompound || (!hasExplicitDelimiter && tokens.length === 2));
       const [ydRes, fdRes, wikiRes, mdnRes] = await Promise.allSettled([
         fetchYoudao(queryForOnline),
         fetchFreeDict(query),
@@ -517,8 +713,28 @@ export function createDictEngine(storage) {
         };
       }
 
-      online = { yd, fd, wiki, mdn };
-      if (yd || fd || wiki || mdn) {
+      // Stage 2: Dynamic emerging acronym / open-source project lookup (GitHub + Wikidata)
+      // Triggered when the term is not in built-in glossary and conventional dictionaries miss it,
+      // or looks like a modern tech acronym / tool name not yet covered by Wikipedia.
+      const ydHasDef = Boolean(yd && (yd.basicDefs.length > 0 || yd.domainDefs.length > 0));
+      const needEmergingLookup =
+        runEncyclopedia &&
+        !localTech &&
+        (!ydHasDef || (!wiki && looksLikeTechTermOrAcronym(query)));
+
+      let github = null;
+      let wikidata = null;
+      if (needEmergingLookup) {
+        const [ghRes, wdRes] = await Promise.allSettled([
+          fetchGithubProject(query),
+          !ydHasDef ? fetchWikidataEntity(query) : Promise.resolve(null),
+        ]);
+        github = ghRes.status === 'fulfilled' ? ghRes.value : null;
+        wikidata = wdRes.status === 'fulfilled' ? wdRes.value : null;
+      }
+
+      online = { yd, fd, wiki, mdn, github, wikidata };
+      if (yd || fd || wiki || mdn || github || wikidata) {
         storage.setCachedDict(cacheKey, online);
       }
     }
@@ -527,12 +743,18 @@ export function createDictEngine(storage) {
     const fd = online?.fd || null;
     const wiki = online?.wiki || null;
     const mdn = online?.mdn || null;
+    const github = online?.github || null;
+    const wikidata = online?.wikidata || null;
 
-    // For compound identifiers (e.g. aux_pane, parseHttpHarnessConfig), look up sub-tokens in parallel and synthesize composite translation!
+    // For code compound identifiers (e.g. aux_pane, parseHttpHarnessConfig), look up sub-tokens in parallel and synthesize composite translation.
+    // Skip noisy sub-token synthesis if an exact single-word GitHub project or Wikipedia page already explains a 2-part PascalCase name (e.g. DeepGEMM, ComfyUI).
     let subTokens = [];
     let compoundTranslation = null;
+    const shouldSynthesizeCompound =
+      isCompound &&
+      (hasExplicitDelimiter || rawTokens.length >= 3 || (!github && !wiki && !(yd?.basicDefs?.length)));
 
-    if (isCompound) {
+    if (shouldSynthesizeCompound) {
       const subResults = await Promise.all(
         tokens.slice(0, 6).map(async (tok) => {
           const r = await lookupWord(tok, {
@@ -589,8 +811,14 @@ export function createDictEngine(storage) {
     if (fd && fd.enDefs.length) {
       sources.push('Free Dictionary');
     }
+    if (github) {
+      sources.push('GitHub 开源项目');
+    }
     if (wiki) {
       sources.push('Wikipedia 百科');
+    }
+    if (wikidata) {
+      sources.push('Wikidata 学术/实体库');
     }
     if (mdn) {
       sources.push('MDN 文档');
@@ -602,27 +830,47 @@ export function createDictEngine(storage) {
     const usPhone = rawUs || rawUk;
     const display = localTech?.display || query;
 
+    const inferredFullName =
+      localTech?.fullName ||
+      github?.inferredFullName ||
+      wiki?.inferredFullName ||
+      wikidata?.inferredFullName ||
+      (shouldSynthesizeCompound && spokenPhrase !== query ? spokenPhrase : '');
+
     const summary =
       localTech?.summary ||
       compoundTranslation?.combined ||
       (yd?.domainDefs?.[0] ? `[${yd.domainDefs[0].major}] ${yd.domainDefs[0].meanings.slice(0, 2).join('；')}` : '') ||
       yd?.basicDefs?.[0] ||
+      github?.zhDescription ||
+      wiki?.zhExtract?.slice(0, 120) ||
+      wikidata?.zhDescription ||
       yd?.fanyiTran ||
       yd?.webTrans?.slice(0, 3).join('；') ||
-      wiki?.extract?.slice(0, 80) ||
+      wiki?.extract?.slice(0, 100) ||
       '暂无中文释义';
 
     const domain =
       localTech?.domain ||
       yd?.domainDefs?.[0]?.major ||
-      (isCompound ? '复合代码术语' : '');
+      (github ? 'GitHub 开源技术' : '') ||
+      (wikidata ? '学术 / 百科术语' : '') ||
+      (shouldSynthesizeCompound ? '复合代码术语' : '');
+
+    // Filter out unrelated industrial/random Youdao examples when Youdao didn't even recognize the acronym
+    // (e.g. "SDXL" matching a graphite nozzle part number) while tech/encyclopedia sources did recognize it.
+    const ydRecognizedWord = Boolean(yd && (yd.basicDefs.length > 0 || yd.domainDefs.length > 0));
+    const filteredExamples =
+      !ydRecognizedWord && (localTech || github || wiki || wikidata)
+        ? []
+        : (yd?.examples || []);
 
     const result = {
       ok: true,
       word: query,
       spokenText: spokenPhrase,
       display,
-      fullName: localTech?.fullName || (isCompound && spokenPhrase !== query ? spokenPhrase : ''),
+      fullName: inferredFullName,
       domain,
       summary,
       ukPhone,
@@ -644,11 +892,13 @@ export function createDictEngine(storage) {
       wordForms: yd?.wordForms || [],
       examTags: yd?.examTags || [],
       phrases: yd?.phrases || [],
-      examples: yd?.examples || [],
+      examples: filteredExamples,
       etymology: yd?.etymology || '',
       enDefs: fd?.enDefs || [],
       synonyms: fd?.synonyms || [],
       wiki,
+      github,
+      wikidata,
       mdn,
       subTokens,
       sources,

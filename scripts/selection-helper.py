@@ -1256,6 +1256,64 @@ class SelectionSidePaneBridge:
                     command=lambda w_tok=tok: self._lookup_in_drawer(w_tok, push_parent=True),
                 ).pack(side="left", padx=(0, 6), pady=2)
 
+        # GitHub Open-Source Project Card (for emerging tools / AI frameworks / acronyms)
+        gh = data.get("github")
+        if gh and (gh.get("zhDescription") or gh.get("description")):
+            gh_border = tk.Frame(body, bg=t["accent_border"])
+            gh_border.pack(fill="x", pady=(0, 10))
+            gh_card = tk.Frame(gh_border, bg=t["accent_bg"], padx=12, pady=10)
+            gh_card.pack(fill="both", expand=True, padx=1, pady=1)
+
+            gh_head = tk.Frame(gh_card, bg=t["accent_bg"])
+            gh_head.pack(fill="x", pady=(0, 4))
+            stars = int(gh.get("stars") or 0)
+            star_str = f" ★ {stars / 1000:.1f}k" if stars >= 1000 else (f" ★ {stars}" if stars > 0 else "")
+            lang_str = f" · {gh['language']}" if gh.get("language") else ""
+            tk.Label(
+                gh_head,
+                text=f"开源项目 · {gh.get('fullName') or gh.get('name')}{star_str}{lang_str}",
+                bg=t["accent_bg"],
+                fg=t["accent_fg"],
+                font=("Microsoft YaHei UI", 8, "bold"),
+                anchor="w",
+            ).pack(side="left", fill="x", expand=True)
+            if gh.get("url"):
+                tk.Button(
+                    gh_head,
+                    text="GitHub ↗",
+                    bg=t["accent_bg"],
+                    fg=t["accent"],
+                    activebackground=t["card"],
+                    relief="flat",
+                    bd=0,
+                    font=("Segoe UI", 8, "bold"),
+                    cursor="hand2",
+                    command=lambda u=gh["url"]: webbrowser.open(u),
+                ).pack(side="right")
+            _add_wrap_label(
+                gh_card,
+                text=gh.get("zhDescription") or gh.get("description"),
+                bg=t["accent_bg"],
+                fg=t["fg"],
+                font=("Microsoft YaHei UI", 10, "bold"),
+                anchor="w",
+                justify="left",
+                wraplength=init_wrap - 26,
+                _pad=64,
+            ).pack(fill="x", pady=(2, 3))
+            if gh.get("description") and gh.get("zhDescription") and gh.get("description") != gh.get("zhDescription"):
+                _add_wrap_label(
+                    gh_card,
+                    text=gh["description"],
+                    bg=t["accent_bg"],
+                    fg=t["fg2"],
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                    justify="left",
+                    wraplength=init_wrap - 26,
+                    _pad=64,
+                ).pack(fill="x")
+
         # Wikipedia Encyclopedia Card (with Chinese translation + clickable full link)
         wiki = data.get("wiki")
         if wiki and (wiki.get("zhExtract") or wiki.get("extract")):
@@ -1307,6 +1365,58 @@ class SelectionSidePaneBridge:
                 wraplength=init_wrap - 24,
                 _pad=62,
             ).pack(fill="x")
+
+        # Wikidata Academic / Entity Card (fallback for emerging papers & acronyms)
+        wd = data.get("wikidata")
+        if wd and (wd.get("zhDescription") or wd.get("label")):
+            wd_card = tk.Frame(body, bg=t["card"], padx=12, pady=10)
+            wd_card.pack(fill="x", pady=(0, 10))
+            wd_head = tk.Frame(wd_card, bg=t["card"])
+            wd_head.pack(fill="x", pady=(0, 4))
+            tk.Label(
+                wd_head,
+                text="学术 / 实体缩写",
+                bg=t["card"],
+                fg=t["accent_fg"],
+                font=("Microsoft YaHei UI", 8, "bold"),
+                anchor="w",
+            ).pack(side="left")
+            if wd.get("url"):
+                tk.Button(
+                    wd_head,
+                    text="Wikidata ↗",
+                    bg=t["card"],
+                    fg=t["accent"],
+                    activebackground=t["accent_bg"],
+                    relief="flat",
+                    bd=0,
+                    font=("Segoe UI", 8, "bold"),
+                    cursor="hand2",
+                    command=lambda u=wd["url"]: webbrowser.open(u),
+                ).pack(side="right")
+            _add_wrap_label(
+                wd_card,
+                text=wd.get("zhDescription") or wd.get("label"),
+                bg=t["card"],
+                fg=t["fg"],
+                font=("Microsoft YaHei UI", 9, "bold"),
+                anchor="w",
+                justify="left",
+                wraplength=init_wrap - 24,
+                _pad=62,
+            ).pack(fill="x", pady=(0, 2))
+            if wd.get("label") and wd.get("label") != wd.get("zhDescription"):
+                _add_wrap_label(
+                    wd_card,
+                    text=wd["label"],
+                    bg=t["card"],
+                    fg=t["muted"],
+                    font=("Segoe UI", 8),
+                    anchor="w",
+                    justify="left",
+                    wraplength=init_wrap - 24,
+                    _pad=62,
+                ).pack(fill="x")
 
         # MDN Web Docs Card
         mdn = data.get("mdn")
@@ -1401,7 +1511,7 @@ class SelectionSidePaneBridge:
                 wraplength=init_wrap - 24,
                 _pad=62,
             ).pack(fill="x")
-        elif not tech and not comp and not domain_defs:
+        elif not tech and not comp and not domain_defs and not gh and not wiki and not wd and not mdn:
             _add_wrap_label(
                 body,
                 text=data.get("summary") or "暂无中文释义",
