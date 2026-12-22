@@ -136,13 +136,19 @@ export function createTechDictServer(opts = {}) {
             return;
           }
 
+          if (req.method === 'GET' && urlObj.pathname === '/api/vocab') {
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: true, vocab: storage.getVocab() }));
+            return;
+          }
+
           if (req.method === 'POST' && urlObj.pathname === '/api/vocab/toggle') {
             let body = '';
             for await (const chunk of req) body += chunk;
             const parsed = JSON.parse(body || '{}');
             const out = storage.toggleVocab(parsed);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
-            res.end(JSON.stringify({ ok: true, saved: out.saved }));
+            res.end(JSON.stringify({ ok: true, saved: out.saved, vocab: out.vocab }));
             return;
           }
 

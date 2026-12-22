@@ -425,8 +425,11 @@ class BridgeClient:
         except Exception:
             pass
 
+    def list_vocab(self):
+        return self._request("/api/vocab", timeout=3)
+
     def toggle_vocab(self, entry: dict):
-        return self._request("/api/vocab/toggle", method="POST", body=entry)
+        return self._request("/api/vocab/toggle", method="POST", body=entry, timeout=3)
 
     def save_drawer_width(self, width: int):
         try:
@@ -511,6 +514,9 @@ class SelectionSidePaneBridge:
         self.drawer_rect = None  # (x1, y1, x2, y2)
         self.dock_bounds = None  # Host window (left, top, right, bottom)
         self.current_data = None
+        self.drawer_view = "lookup"  # "lookup" | "vocab"
+        self.vocab_items = []
+        self.vocab_filter = ""
         self.wrap_labels = []
 
         self.badge_win = None
@@ -652,8 +658,12 @@ class SelectionSidePaneBridge:
                         )
                 elif kind == "update_drawer":
                     gen, res, bounds = ev[1], ev[2], ev[3]
-                    if gen == self.lookup_gen and self.drawer_win is not None:
+                    if gen == self.lookup_gen and self.drawer_win is not None and self.drawer_view == "lookup":
                         self._show_drawer(res, bounds)
+                elif kind == "show_vocab":
+                    items, bounds = ev[1], ev[2]
+                    self.vocab_items = items
+                    self._show_vocab_drawer(bounds)
                 elif kind == "hide_drawer":
                     self._hide_drawer()
         except queue.Empty:
@@ -767,7 +777,29 @@ class SelectionSidePaneBridge:
         bounds = self.dock_bounds
         self._run_progressive_lookup(q, "drawer", bounds, clear_stack=not push_parent, allow_skeleton=True)
 
+    def _open_vocab_view(self):
+        bounds = self.dock_bounds
+
+        def _worker():
+            try:
+                res = self.bridge.list_vocab()
+                items = res.get("vocab") if isinstance(res, dict) else []
+                self.events.put(("show_vocab", items or [], bounds))
+            except Exception:
+                self.events.put(("show_vocab", self.vocab_items or [], bounds))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _return_to_lookup(self):
+        if self.current_data:
+            self._show_drawer(self.current_data, self.dock_bounds)
+        else:
+            self._hide_drawer()
+
     def _go_back(self):
+        if self.drawer_view == "vocab":
+            self._return_to_lookup()
+            return
         if not self.nav_stack:
             return
         parent_data = self.nav_stack.pop()
@@ -918,13 +950,9 @@ class SelectionSidePaneBridge:
         height = max(420, sh - 100)
         return sw - width, 64, width, height
 
-    def _show_drawer(self, data: dict, host_bounds=None):
-        """
-        Render a sleek borderless right-edge docked panel aligned pixel-perfectly
-        to Antigravity's right panel slot, reusing the live window when open to avoid flicker.
-        """
+    def _prepare_drawer_shell(self, host_bounds):
+        """Reuse or create the docked right-edge drawer window and return (win, panel, splitter, px, py, w, h)."""
         self._hide_badge()
-        self.current_data = data
         self.dock_bounds = host_bounds
         self.wrap_labels = []
         t = self.theme
@@ -963,6 +991,361 @@ class SelectionSidePaneBridge:
 
         # Subtle top border separating from Antigravity's titlebar
         tk.Frame(panel, bg=t["border"], height=1).pack(side="top", fill="x")
+        return win, panel, splitter, px, py, w, h
+
+    def _bind_drawer_scroll_and_resize(self, win, canvas, body, body_window, splitter, px, py, w, h):
+        """Attach bounded non-overscrolling mousewheel and right-anchored left-edge splitter resize."""
+        def _sync_scrollregion(_e=None):
+            if not canvas.winfo_exists() or not body.winfo_exists():
+                return
+            cw = max(220, canvas.winfo_width())
+            ch = max(100, canvas.winfo_height())
+            req_h = body.winfo_reqheight()
+            canvas.configure(scrollregion=(0, 0, cw, max(ch, req_h)))
+            if req_h <= ch:
+                canvas.yview_moveto(0.0)
+
+        def _on_canvas_configure(e):
+            cw = max(220, e.width)
+            canvas.itemconfig(body_window, width=cw)
+            for lbl, pad in self.wrap_labels:
+                try:
+                    lbl.configure(wraplength=max(180, cw - pad))
+                except Exception:
+                    pass
+            _sync_scrollregion()
+
+        canvas.bind("<Configure>", _on_canvas_configure)
+        body.bind("<Configure>", _sync_scrollregion)
+
+        def _on_mousewheel(e):
+            if not canvas.winfo_exists() or not body.winfo_exists():
+                return
+            view_h = canvas.winfo_height()
+            content_h = body.winfo_reqheight()
+            # Lock scroll completely when all content fits in viewport (prevents blank gap at top!)
+            if content_h <= view_h + 2:
+                canvas.yview_moveto(0.0)
+                return
+            first, last = canvas.yview()
+            step = int(-1 * (e.delta / 120))
+            if step == 0:
+                step = -1 if e.delta > 0 else 1
+            if step < 0 and first <= 0.0:
+                canvas.yview_moveto(0.0)
+                return
+            if step > 0 and last >= 1.0:
+                return
+            canvas.yview_scroll(step, "units")
+            if canvas.yview()[0] < 0.0:
+                canvas.yview_moveto(0.0)
+
+        win.bind("<MouseWheel>", _on_mousewheel)
+
+        # Left-edge splitter drag to resize drawer width seamlessly (anchored to right edge!)
+        right_anchor = px + w
+        rs = {"x0": 0, "w0": w}
+
+        def _start_split(e):
+            self.interacting = True
+            rs["x0"] = e.x_root
+            rs["w0"] = win.winfo_width()
+
+        def _drag_split(e):
+            nw = max(self.MIN_W, min(self.MAX_W, rs["w0"] + (rs["x0"] - e.x_root)))
+            nx = max(0, right_anchor - nw)
+            self.drawer_w = nw
+            win.geometry(f"{nw}x{h}+{nx}+{py}")
+            win.update_idletasks()
+            self.drawer_rect = (nx, py, nx + nw, py + h)
+
+        def _end_split(_e):
+            self.interacting = False
+            w_save = self.drawer_w
+            threading.Thread(
+                target=lambda: self.bridge.save_drawer_width(w_save),
+                daemon=True,
+            ).start()
+
+        splitter.bind("<ButtonPress-1>", _start_split)
+        splitter.bind("<B1-Motion>", _drag_split)
+        splitter.bind("<ButtonRelease-1>", _end_split)
+
+        win.geometry(f"{w}x{h}+{px}+{py}")
+        win.update_idletasks()
+        _sync_scrollregion()
+        canvas.yview_moveto(0.0)
+
+        self.drawer_win = win
+        self.drawer_rect = (px, py, px + w, py + h)
+
+    def _show_vocab_drawer(self, host_bounds=None):
+        """Render the built-in Vocabulary Book (收藏夹) view inside the docked right drawer."""
+        self.drawer_view = "vocab"
+        t = self.theme
+        win, panel, splitter, px, py, w, h = self._prepare_drawer_shell(host_bounds or self.dock_bounds)
+
+        # ===== 1. Header Bar =====
+        header = tk.Frame(panel, bg=t["bg"], padx=14, pady=9)
+        header.pack(side="top", fill="x")
+
+        if self.current_data:
+            tk.Button(
+                header,
+                text="← 查词",
+                bg=t["accent_bg"],
+                fg=t["accent_fg"],
+                activebackground=t["accent"],
+                activeforeground="#ffffff",
+                relief="flat",
+                bd=0,
+                padx=9,
+                pady=2,
+                font=("Microsoft YaHei UI", 9, "bold"),
+                cursor="hand2",
+                command=self._return_to_lookup,
+            ).pack(side="left", padx=(0, 8))
+
+        tk.Label(
+            header,
+            text=f"★ 收藏本 ({len(self.vocab_items)})",
+            bg=t["bg"],
+            fg=t["fg"],
+            font=("Microsoft YaHei UI", 10, "bold"),
+        ).pack(side="left")
+
+        tk.Button(
+            header,
+            text="✕",
+            bg=t["bg"],
+            fg=t["muted"],
+            activebackground=t["card"],
+            activeforeground=t["fg"],
+            relief="flat",
+            bd=0,
+            padx=6,
+            font=("Segoe UI", 10),
+            cursor="hand2",
+            command=self._hide_drawer,
+        ).pack(side="right", padx=(4, 0))
+
+        def _toggle_pin():
+            self.pinned = not self.pinned
+            pin_btn.configure(
+                text="📌 已固定" if self.pinned else "📌",
+                fg=t["accent"] if self.pinned else t["muted"],
+            )
+
+        pin_btn = tk.Button(
+            header,
+            text="📌 已固定" if self.pinned else "📌",
+            bg=t["bg"],
+            fg=t["accent"] if self.pinned else t["muted"],
+            activebackground=t["card"],
+            relief="flat",
+            bd=0,
+            padx=6,
+            font=("Microsoft YaHei UI", 9),
+            cursor="hand2",
+            command=_toggle_pin,
+        )
+        pin_btn.pack(side="right", padx=(4, 0))
+
+        tk.Frame(panel, bg=t["border"], height=1).pack(side="top", fill="x")
+
+        # ===== 2. Filter Input Bar =====
+        filter_bar = tk.Frame(panel, bg=t["bg"], padx=14, pady=9)
+        filter_bar.pack(side="top", fill="x")
+
+        filter_var = tk.StringVar(value=self.vocab_filter)
+        input_border = tk.Frame(filter_bar, bg=t["pill_border"], padx=1, pady=1)
+        input_border.pack(side="left", fill="x", expand=True)
+        entry = tk.Entry(
+            input_border,
+            textvariable=filter_var,
+            bg=t["input_bg"],
+            fg=t["fg"],
+            insertbackground=t["fg"],
+            relief="flat",
+            bd=0,
+            highlightthickness=0,
+            font=("Microsoft YaHei UI", 9),
+        )
+        entry.pack(fill="x", expand=True, padx=7, pady=5)
+
+        def _apply_filter(_e=None):
+            self.vocab_filter = filter_var.get().strip()
+            self._show_vocab_drawer(self.dock_bounds)
+
+        tk.Button(
+            filter_bar,
+            text="筛选",
+            bg=t["accent"],
+            fg="#ffffff",
+            activebackground="#1d4ed8",
+            activeforeground="#ffffff",
+            relief="flat",
+            bd=0,
+            padx=11,
+            pady=4,
+            font=("Microsoft YaHei UI", 9, "bold"),
+            cursor="hand2",
+            command=_apply_filter,
+        ).pack(side="right", padx=(8, 0))
+        entry.bind("<Return>", _apply_filter)
+
+        # ===== 3. Scrollable Vocab List =====
+        body_wrap = tk.Frame(panel, bg=t["bg"])
+        body_wrap.pack(side="top", fill="both", expand=True)
+
+        canvas = tk.Canvas(body_wrap, bg=t["bg"], highlightthickness=0, bd=0)
+        scrollbar = tk.Scrollbar(body_wrap, orient="vertical", command=canvas.yview)
+        body = tk.Frame(canvas, bg=t["bg"], padx=14, pady=6)
+        body_window = canvas.create_window((0, 0), window=body, anchor="nw")
+        canvas.configure(yscrollcommand=scrollbar.set)
+        canvas.pack(side="left", fill="both", expand=True)
+        scrollbar.pack(side="right", fill="y")
+
+        init_wrap = max(220, w - 76)
+        q_low = self.vocab_filter.lower()
+        filtered = [
+            it for it in (self.vocab_items or [])
+            if not q_low
+            or q_low in str(it.get("word") or "").lower()
+            or q_low in str(it.get("display") or "").lower()
+            or q_low in str(it.get("summary") or "").lower()
+            or q_low in str(it.get("domain") or "").lower()
+        ]
+
+        if not filtered:
+            empty_msg = "没有匹配的收藏词汇" if q_low else "收藏本还是空的，查词时点右上角「☆ 收藏」即可加入"
+            lbl = tk.Label(
+                body,
+                text=empty_msg,
+                bg=t["card"],
+                fg=t["muted"],
+                font=("Microsoft YaHei UI", 9),
+                padx=14,
+                pady=18,
+                anchor="w",
+                justify="left",
+                wraplength=init_wrap,
+            )
+            lbl.pack(fill="x", pady=6)
+            self.wrap_labels.append((lbl, 68))
+        else:
+            for item in filtered[:150]:
+                w_key = item.get("word") or ""
+                w_disp = item.get("display") or w_key
+                w_sum = item.get("summary") or ""
+                w_dom = item.get("domain") or ""
+
+                card = tk.Frame(body, bg=t["card"], padx=11, pady=9)
+                card.pack(fill="x", pady=(0, 8))
+
+                top_row = tk.Frame(card, bg=t["card"])
+                top_row.pack(fill="x")
+
+                word_btn = tk.Button(
+                    top_row,
+                    text=w_disp,
+                    bg=t["card"],
+                    fg=t["fg"],
+                    activebackground=t["accent_bg"],
+                    activeforeground=t["accent"],
+                    relief="flat",
+                    bd=0,
+                    padx=0,
+                    pady=0,
+                    font=("Segoe UI", 11, "bold"),
+                    cursor="hand2",
+                    anchor="w",
+                    command=lambda kw=w_key: self._lookup_in_drawer(kw, push_parent=False),
+                )
+                word_btn.pack(side="left")
+
+                if w_dom:
+                    tk.Label(
+                        top_row,
+                        text=w_dom,
+                        bg=t["accent_bg"],
+                        fg=t["accent_fg"],
+                        font=("Microsoft YaHei UI", 8),
+                        padx=6,
+                        pady=1,
+                    ).pack(side="left", padx=(8, 0))
+
+                def _remove_item(entry_obj=item):
+                    def _rm():
+                        try:
+                            res = self.bridge.toggle_vocab(entry_obj)
+                            items = res.get("vocab") if isinstance(res, dict) else []
+                            if self.current_data and str(self.current_data.get("word") or "").lower() == str(entry_obj.get("word") or "").lower():
+                                self.current_data["saved"] = False
+                            self.events.put(("show_vocab", items or [], self.dock_bounds))
+                        except Exception:
+                            pass
+
+                    threading.Thread(target=_rm, daemon=True).start()
+
+                tk.Button(
+                    top_row,
+                    text="✕",
+                    bg=t["card"],
+                    fg=t["muted"],
+                    activebackground=t["bg"],
+                    activeforeground=t["fg"],
+                    relief="flat",
+                    bd=0,
+                    padx=5,
+                    font=("Segoe UI", 9),
+                    cursor="hand2",
+                    command=_remove_item,
+                ).pack(side="right")
+
+                tk.Button(
+                    top_row,
+                    text="▶",
+                    bg=t["us_bg"],
+                    fg=t["us_fg"],
+                    activebackground=t["accent"],
+                    activeforeground="#ffffff",
+                    relief="flat",
+                    bd=0,
+                    padx=7,
+                    pady=1,
+                    font=("Segoe UI", 8, "bold"),
+                    cursor="hand2",
+                    command=lambda kw=w_key: self._play_accent(kw, "us"),
+                ).pack(side="right", padx=(0, 6))
+
+                if w_sum:
+                    sum_lbl = tk.Label(
+                        card,
+                        text=w_sum,
+                        bg=t["card"],
+                        fg=t["fg2"],
+                        font=("Microsoft YaHei UI", 9),
+                        anchor="w",
+                        justify="left",
+                        wraplength=init_wrap,
+                        cursor="hand2",
+                    )
+                    sum_lbl.pack(fill="x", pady=(4, 0))
+                    sum_lbl.bind("<Button-1>", lambda _e, kw=w_key: self._lookup_in_drawer(kw, push_parent=False))
+                    self.wrap_labels.append((sum_lbl, 66))
+
+        self._bind_drawer_scroll_and_resize(win, canvas, body, body_window, splitter, px, py, w, h)
+
+    def _show_drawer(self, data: dict, host_bounds=None):
+        """
+        Render a sleek borderless right-edge docked panel aligned pixel-perfectly
+        to Antigravity's right panel slot, reusing the live window when open to avoid flicker.
+        """
+        self.drawer_view = "lookup"
+        self.current_data = data
+        t = self.theme
+        win, panel, splitter, px, py, w, h = self._prepare_drawer_shell(host_bounds)
 
         # ===== 1. Native-style Top Header Bar =====
         header = tk.Frame(panel, bg=t["bg"], padx=14, pady=9)
@@ -1049,6 +1432,8 @@ class SelectionSidePaneBridge:
                     text="★ 已收藏" if is_saved else "☆ 收藏",
                     fg=t["star_fg"] if is_saved else t["muted"],
                 )
+                if self.current_data:
+                    self.current_data["saved"] = is_saved
             except Exception:
                 pass
 
@@ -1066,6 +1451,22 @@ class SelectionSidePaneBridge:
             command=_toggle_star,
         )
         star_btn.pack(side="right")
+
+        tk.Button(
+            header,
+            text="收藏本",
+            bg=t["card"],
+            fg=t["fg2"],
+            activebackground=t["accent_bg"],
+            activeforeground=t["accent"],
+            relief="flat",
+            bd=0,
+            padx=8,
+            pady=2,
+            font=("Microsoft YaHei UI", 8, "bold"),
+            cursor="hand2",
+            command=self._open_vocab_view,
+        ).pack(side="right", padx=(0, 6))
 
         tk.Frame(panel, bg=t["border"], height=1).pack(side="top", fill="x")
 
@@ -1169,16 +1570,17 @@ class SelectionSidePaneBridge:
                 wraplength=init_wrap,
             ).pack(fill="x", pady=(2, 4))
 
-        # UK / US Audio Strip
-        audio_row = tk.Frame(body, bg=t["bg"])
-        audio_row.pack(fill="x", pady=(8, 12))
+        # UK / US Audio Strip (auto-stack vertically when combined phonetics are long so neither button clips!)
+        audio_wrap = tk.Frame(body, bg=t["bg"])
+        audio_wrap.pack(fill="x", pady=(8, 12))
 
         uk_ipa = f" /{data['ukPhone']}/" if data.get("ukPhone") else ""
         us_ipa = f" /{data['usPhone']}/" if data.get("usPhone") else ""
         word_q = data.get("word") or ""
+        stack_audio = (len(uk_ipa) + len(us_ipa)) > 22
 
-        tk.Button(
-            audio_row,
+        uk_btn = tk.Button(
+            audio_wrap,
             text=f"英式 UK{uk_ipa}  ▶",
             bg=t["uk_bg"],
             fg=t["uk_fg"],
@@ -1188,13 +1590,13 @@ class SelectionSidePaneBridge:
             bd=0,
             padx=11,
             pady=6,
+            anchor="w",
             font=("Microsoft YaHei UI", 9, "bold"),
             cursor="hand2",
             command=lambda: self._play_accent(word_q, "uk"),
-        ).pack(side="left", padx=(0, 8))
-
-        tk.Button(
-            audio_row,
+        )
+        us_btn = tk.Button(
+            audio_wrap,
             text=f"美式 US{us_ipa}  ▶",
             bg=t["us_bg"],
             fg=t["us_fg"],
@@ -1204,10 +1606,17 @@ class SelectionSidePaneBridge:
             bd=0,
             padx=11,
             pady=6,
+            anchor="w",
             font=("Microsoft YaHei UI", 9, "bold"),
             cursor="hand2",
             command=lambda: self._play_accent(word_q, "us"),
-        ).pack(side="left")
+        )
+        if stack_audio:
+            uk_btn.pack(fill="x", pady=(0, 6))
+            us_btn.pack(fill="x")
+        else:
+            uk_btn.pack(side="left", padx=(0, 8))
+            us_btn.pack(side="left")
 
         # Highlighted Tech Glossary Card
         tech = data.get("techEntry")
@@ -1285,12 +1694,20 @@ class SelectionSidePaneBridge:
 
             chip_wrap = tk.Frame(comp_box, bg=t["accent_bg"])
             chip_wrap.pack(fill="x")
+            chip_row = tk.Frame(chip_wrap, bg=t["accent_bg"])
+            chip_row.pack(fill="x", pady=(0, 4))
+            row_chars = 0
             for st in subs[:6]:
                 tok = st.get("token") or ""
-                gloss = (st.get("summary") or "")[:14]
+                gloss = (st.get("summary") or "")[:12]
                 btn_lbl = f"{tok} · {gloss}" if gloss else tok
+                est_len = len(tok) + len(gloss) * 2 + 4
+                if row_chars > 0 and row_chars + est_len > 28:
+                    chip_row = tk.Frame(chip_wrap, bg=t["accent_bg"])
+                    chip_row.pack(fill="x", pady=(0, 4))
+                    row_chars = 0
                 tk.Button(
-                    chip_wrap,
+                    chip_row,
                     text=btn_lbl,
                     bg=t["bg"],
                     fg=t["fg"],
@@ -1303,7 +1720,8 @@ class SelectionSidePaneBridge:
                     font=("Microsoft YaHei UI", 9),
                     cursor="hand2",
                     command=lambda w_tok=tok: self._lookup_in_drawer(w_tok, push_parent=True),
-                ).pack(side="left", padx=(0, 6), pady=2)
+                ).pack(side="left", padx=(0, 6))
+                row_chars += est_len
 
         # GitHub Open-Source Project Card (for emerging tools / AI frameworks / acronyms)
         gh = data.get("github")
@@ -1624,63 +2042,7 @@ class SelectionSidePaneBridge:
                 _pad=62,
             ).pack(fill="x")
 
-        # Dynamic text re-wrapping when splitter resizes width
-        def _on_canvas_configure(e):
-            cw = max(220, e.width)
-            canvas.itemconfig(body_window, width=cw)
-            for lbl, pad in self.wrap_labels:
-                try:
-                    lbl.configure(wraplength=max(180, cw - pad))
-                except Exception:
-                    pass
-
-        def _on_body_configure(_e):
-            canvas.configure(scrollregion=canvas.bbox("all"))
-
-        canvas.bind("<Configure>", _on_canvas_configure)
-        body.bind("<Configure>", _on_body_configure)
-
-        def _on_mousewheel(e):
-            if canvas.winfo_exists():
-                canvas.yview_scroll(int(-1 * (e.delta / 120)), "units")
-
-        win.bind("<MouseWheel>", _on_mousewheel)
-
-        # Left-edge splitter drag to resize drawer width seamlessly (anchored to right edge!)
-        right_anchor = px + w
-        rs = {"x0": 0, "w0": w}
-
-        def _start_split(e):
-            self.interacting = True
-            rs["x0"] = e.x_root
-            rs["w0"] = win.winfo_width()
-
-        def _drag_split(e):
-            # Dragging left increases width; dragging right decreases width
-            nw = max(self.MIN_W, min(self.MAX_W, rs["w0"] + (rs["x0"] - e.x_root)))
-            nx = max(0, right_anchor - nw)
-            self.drawer_w = nw
-            win.geometry(f"{nw}x{h}+{nx}+{py}")
-            win.update_idletasks()
-            self.drawer_rect = (nx, py, nx + nw, py + h)
-
-        def _end_split(_e):
-            self.interacting = False
-            w_save = self.drawer_w
-            threading.Thread(
-                target=lambda: self.bridge.save_drawer_width(w_save),
-                daemon=True,
-            ).start()
-
-        splitter.bind("<ButtonPress-1>", _start_split)
-        splitter.bind("<B1-Motion>", _drag_split)
-        splitter.bind("<ButtonRelease-1>", _end_split)
-
-        win.geometry(f"{w}x{h}+{px}+{py}")
-        win.update_idletasks()
-
-        self.drawer_win = win
-        self.drawer_rect = (px, py, px + w, py + h)
+        self._bind_drawer_scroll_and_resize(win, canvas, body, body_window, splitter, px, py, w, h)
 
         if self.args.autoplay in ("uk", "us"):
             self._play_accent(word_q, self.args.autoplay)
