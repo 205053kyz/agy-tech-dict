@@ -1300,25 +1300,27 @@ export function createDictEngine(storage) {
 
       let audio = null;
 
-      if (!isCompoundOrPhrase && !/^[A-Z0-9.+/-]{2,10}$/.test(spoken)) {
-        // Standard single words: try Youdao recording in parallel with Baidu MP3 TTS.
-        // Prefer genuine MP3 over disguised WAV if both succeed, or handle WAV cleanly via real format detection!
-        const [ydRes, bdRes] = await Promise.allSettled([
-          downloadMp3(ydUrl, 1600),
-          downloadMp3(baiduUrl, 2200),
+      if (!isCompoundOrPhrase) {
+        // Single words & acronyms (JSON, TCP, parse, harness, SDXL):
+        // Concurrently fetch Youdao studio recording & Google 64kbps UK/US TTS (both have clean leading silence, never clip!).
+        // Prefer Youdao true MP3 -> Google 64kbps UK/US MP3 -> Youdao lossless WAV -> Baidu TTS only as last-resort offline-proxy fallback.
+        const [ydRes, gRes] = await Promise.allSettled([
+          downloadMp3(ydUrl, 1800),
+          downloadMp3(gttsUrl, 2400),
         ]);
         const ydAud = ydRes.status === 'fulfilled' ? ydRes.value : null;
-        const bdAud = bdRes.status === 'fulfilled' ? bdRes.value : null;
-        audio = (ydAud && ydAud.ext === 'mp3' ? ydAud : null) || bdAud || ydAud || null;
+        const gAud = gRes.status === 'fulfilled' ? gRes.value : null;
+        audio = (ydAud && ydAud.ext === 'mp3' ? ydAud : null) || gAud || ydAud || null;
         if (!audio) {
-          audio = await raceMp3Urls([gttsUrl, ...(fdUrl ? [fdUrl] : [])], 2400);
+          audio = await raceMp3Urls([baiduUrl, ...(fdUrl ? [fdUrl] : [])], 2400);
         }
       } else {
-        // Compound identifiers (FreeDict, aux_pane, parseHttpHarnessConfig) & acronyms (SDXL, GRPO):
-        // Race Baidu direct-CN full-phrase TTS + Google TTS so the entire word is ALWAYS spoken cleanly in one MP3!
-        audio = await raceMp3Urls([baiduUrl, gttsUrl], 2400);
-        if (!audio && !isCompoundOrPhrase) {
-          audio = await downloadMp3(ydUrl, 1800).catch(() => null);
+        // Compound identifiers & phrases (FreeDict, ComfyUI, aux_pane, parseHttpHarnessConfig):
+        // Prefer Google 64kbps UK/US full-phrase MP3 (clean leading silence, crystal clear UK/US accent);
+        // fall back to Baidu direct-CN TTS only if Google is unreachable.
+        audio = await downloadMp3(gttsUrl, 2400).catch(() => null);
+        if (!audio) {
+          audio = await downloadMp3(baiduUrl, 2400).catch(() => null);
         }
       }
 

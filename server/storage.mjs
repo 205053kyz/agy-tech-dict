@@ -212,7 +212,7 @@ export function createStorage(dataDir) {
   function audioCachePath(word, accent, ext = 'mp3') {
     const norm = String(word || '').trim().toLowerCase();
     const cleanExt = ext === 'wav' ? 'wav' : 'mp3';
-    const hash = crypto.createHash('sha1').update(`v3:${accent}:${norm}`).digest('hex').slice(0, 16);
+    const hash = crypto.createHash('sha1').update(`v4:${accent}:${norm}`).digest('hex').slice(0, 16);
     const safe = norm.replace(/[^a-z0-9]+/g, '_').slice(0, 24) || 'word';
     return path.join(paths.audioDir, `${safe}_${accent}_${hash}.${cleanExt}`);
   }
