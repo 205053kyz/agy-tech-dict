@@ -430,6 +430,16 @@ function extractAcronymExpansion(word, text, allowColonPrefix = false) {
   return '';
 }
 
+const DISAMBIG_RE = /(?:may refer to|can refer to|has several meanings|other uses include|most commonly refers to|can also refer to)\s*:?|可以指\s*[：:]|有几个含义|可能指\s*[：:]|其他用法包括\s*[：:]|消歧义/i;
+
+function isDisambiguationText(text) {
+  const s = String(text || '').trim();
+  if (!s) return true;
+  if (DISAMBIG_RE.test(s) && (s.length < 220 || /[:：]\s*$/.test(s))) return true;
+  if (/[:：]\s*$/.test(s) && s.length < 140) return true;
+  return false;
+}
+
 function smartTrim(text, maxLen = 340) {
   const s = String(text || '').replace(/\s+/g, ' ').trim();
   const needsTrim = s.length > maxLen || (s.length > 100 && !/[.!?。！？…"”')）]$/.test(s));
@@ -546,7 +556,7 @@ async function fetchZhWikiPage(title) {
     const j = await res.json();
     if (!j?.extract || j.type === 'disambiguation') return null;
     const extract = smartTrim(j.extract, 260);
-    if (!/[\u4e00-\u9fff]/.test(extract)) return null;
+    if (!/[\u4e00-\u9fff]/.test(extract) || isDisambiguationText(extract)) return null;
     return {
       title: j.title || title,
       description: j.description || '',
@@ -567,7 +577,7 @@ async function fetchEnWikiPage(title) {
     });
     if (!res.ok) return null;
     const j = await res.json();
-    if (!j?.extract || j.type === 'disambiguation') return null;
+    if (!j?.extract || j.type === 'disambiguation' || isDisambiguationText(j.extract)) return null;
     return {
       title: j.title || title,
       description: j.description || '',
@@ -881,16 +891,20 @@ export function createDictEngine(storage) {
     let wiki = wikiRes.status === 'fulfilled' ? wikiRes.value : null;
     const mdn = mdnRes.status === 'fulfilled' ? mdnRes.value : null;
 
-    if (!wiki && yd?.ydWikiSummary) {
+    if (!wiki && yd?.ydWikiSummary && !isDisambiguationText(yd.ydWikiSummary)) {
       const cleanRaw = smartTrim(yd.ydWikiSummary, 320);
-      const zhDigest = await translateEnToZh(cleanRaw);
-      wiki = {
-        title: query,
-        description: '',
-        extract: cleanRaw,
-        zhExtract: zhDigest,
-        url: '',
-      };
+      if (!isDisambiguationText(cleanRaw)) {
+        const zhDigest = await translateEnToZh(cleanRaw);
+        if (!isDisambiguationText(zhDigest || cleanRaw)) {
+          wiki = {
+            title: query,
+            description: '',
+            extract: cleanRaw,
+            zhExtract: zhDigest,
+            url: '',
+          };
+        }
+      }
     }
 
     const ydHasDef = Boolean(yd && (yd.basicDefs.length > 0 || yd.domainDefs.length > 0));
@@ -1188,6 +1202,25 @@ export function createDictEngine(storage) {
     return result;
   }
 
+  function detectAudioFormat(buf) {
+    if (!buf || buf.length < 256) return null;
+    // WAV header: "RIFF" .... "WAVE" (Youdao sometimes serves WAV with audio/mpeg Content-Type!)
+    if (
+      buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+      buf[8] === 0x57 && buf[9] === 0x41 && buf[10] === 0x56 && buf[11] === 0x45
+    ) {
+      return { ext: 'wav', mimeType: 'audio/wav' };
+    }
+    // MP3 header: "ID3" tag or MPEG audio frame sync (0xFF 0xE0+)
+    if (
+      (buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) ||
+      (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0)
+    ) {
+      return { ext: 'mp3', mimeType: 'audio/mpeg' };
+    }
+    return null;
+  }
+
   async function downloadMp3(url, timeoutMs = 2400) {
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
@@ -1197,8 +1230,9 @@ export function createDictEngine(storage) {
     const ct = (res.headers.get('content-type') || '').toLowerCase();
     if (ct.includes('json') || ct.includes('text/html')) return null;
     const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.length < 256) return null;
-    return buf;
+    const fmt = detectAudioFormat(buf);
+    if (!fmt) return null;
+    return { buf, ...fmt };
   }
 
   async function raceMp3Urls(urls, timeoutMs = 2400) {
@@ -1206,9 +1240,9 @@ export function createDictEngine(storage) {
     try {
       return await Promise.any(
         urls.map(async (u) => {
-          const b = await downloadMp3(u, timeoutMs);
-          if (!b) throw new Error('empty');
-          return b;
+          const item = await downloadMp3(u, timeoutMs);
+          if (!item) throw new Error('empty');
+          return item;
         })
       );
     } catch {
@@ -1229,19 +1263,22 @@ export function createDictEngine(storage) {
     if (!word) return { ok: false, error: 'Empty word' };
 
     const { spoken, isCompoundOrPhrase } = formatSpokenForTts(word);
-    const filePath = storage.audioCachePath(spoken, acc);
-    if (fs.existsSync(filePath) && fs.statSync(filePath).size > 256) {
-      const buf = fs.readFileSync(filePath);
-      return {
-        ok: true,
-        word,
-        spoken,
-        accent: acc,
-        cached: true,
-        filePath,
-        mimeType: 'audio/mpeg',
-        dataUri: `data:audio/mpeg;base64,${buf.toString('base64')}`,
-      };
+    for (const ext of ['mp3', 'wav']) {
+      const p = storage.audioCachePath(spoken, acc, ext);
+      if (fs.existsSync(p) && fs.statSync(p).size > 256) {
+        const buf = fs.readFileSync(p);
+        const fmt = detectAudioFormat(buf) || { ext, mimeType: ext === 'wav' ? 'audio/wav' : 'audio/mpeg' };
+        return {
+          ok: true,
+          word,
+          spoken,
+          accent: acc,
+          cached: true,
+          filePath: p,
+          mimeType: fmt.mimeType,
+          dataUri: `data:${fmt.mimeType};base64,${buf.toString('base64')}`,
+        };
+      }
     }
 
     const jobKey = `${acc}:${spoken.toLowerCase()}`;
@@ -1261,32 +1298,33 @@ export function createDictEngine(storage) {
       const cached = storage.getCachedDict(word.toLowerCase());
       const fdUrl = acc === 'uk' ? cached?.fd?.ukAudioUrl : cached?.fd?.usAudioUrl;
 
-      let buf = null;
+      let audio = null;
 
       if (!isCompoundOrPhrase && !/^[A-Z0-9.+/-]{2,10}$/.test(spoken)) {
-        // Standard single words: try Youdao studio recording in parallel with Baidu TTS, preferring Youdao when valid
+        // Standard single words: try Youdao recording in parallel with Baidu MP3 TTS.
+        // Prefer genuine MP3 over disguised WAV if both succeed, or handle WAV cleanly via real format detection!
         const [ydRes, bdRes] = await Promise.allSettled([
           downloadMp3(ydUrl, 1600),
           downloadMp3(baiduUrl, 2200),
         ]);
-        buf =
-          (ydRes.status === 'fulfilled' && ydRes.value) ||
-          (bdRes.status === 'fulfilled' && bdRes.value) ||
-          null;
-        if (!buf) {
-          buf = await raceMp3Urls([gttsUrl, ...(fdUrl ? [fdUrl] : [])], 2400);
+        const ydAud = ydRes.status === 'fulfilled' ? ydRes.value : null;
+        const bdAud = bdRes.status === 'fulfilled' ? bdRes.value : null;
+        audio = (ydAud && ydAud.ext === 'mp3' ? ydAud : null) || bdAud || ydAud || null;
+        if (!audio) {
+          audio = await raceMp3Urls([gttsUrl, ...(fdUrl ? [fdUrl] : [])], 2400);
         }
       } else {
         // Compound identifiers (FreeDict, aux_pane, parseHttpHarnessConfig) & acronyms (SDXL, GRPO):
         // Race Baidu direct-CN full-phrase TTS + Google TTS so the entire word is ALWAYS spoken cleanly in one MP3!
-        buf = await raceMp3Urls([baiduUrl, gttsUrl], 2400);
-        if (!buf && !isCompoundOrPhrase) {
-          buf = await downloadMp3(ydUrl, 1800).catch(() => null);
+        audio = await raceMp3Urls([baiduUrl, gttsUrl], 2400);
+        if (!audio && !isCompoundOrPhrase) {
+          audio = await downloadMp3(ydUrl, 1800).catch(() => null);
         }
       }
 
-      if (buf) {
-        fs.writeFileSync(filePath, buf);
+      if (audio) {
+        const filePath = storage.audioCachePath(spoken, acc, audio.ext);
+        fs.writeFileSync(filePath, audio.buf);
         storage.pruneAudioCache();
         return {
           ok: true,
@@ -1295,8 +1333,8 @@ export function createDictEngine(storage) {
           accent: acc,
           cached: false,
           filePath,
-          mimeType: 'audio/mpeg',
-          dataUri: `data:audio/mpeg;base64,${buf.toString('base64')}`,
+          mimeType: audio.mimeType,
+          dataUri: `data:${audio.mimeType};base64,${audio.buf.toString('base64')}`,
         };
       }
 

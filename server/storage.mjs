@@ -20,7 +20,7 @@ const MAX_VOCAB = 500;
 const MAX_CACHE = 600;
 const MAX_AUDIO_FILES = 300;
 const CACHE_TTL_MS = 30 * 24 * 3600 * 1000;
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 
 function atomicWriteJson(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -209,17 +209,18 @@ export function createStorage(dataDir) {
     atomicWriteJson(paths.dictCache, cache);
   }
 
-  function audioCachePath(word, accent) {
+  function audioCachePath(word, accent, ext = 'mp3') {
     const norm = String(word || '').trim().toLowerCase();
-    const hash = crypto.createHash('sha1').update(`v2:${accent}:${norm}`).digest('hex').slice(0, 16);
+    const cleanExt = ext === 'wav' ? 'wav' : 'mp3';
+    const hash = crypto.createHash('sha1').update(`v3:${accent}:${norm}`).digest('hex').slice(0, 16);
     const safe = norm.replace(/[^a-z0-9]+/g, '_').slice(0, 24) || 'word';
-    return path.join(paths.audioDir, `${safe}_${accent}_${hash}.mp3`);
+    return path.join(paths.audioDir, `${safe}_${accent}_${hash}.${cleanExt}`);
   }
 
   function pruneAudioCache() {
     try {
       const files = fs.readdirSync(paths.audioDir)
-        .filter((f) => f.endsWith('.mp3'))
+        .filter((f) => f.endsWith('.mp3') || f.endsWith('.wav'))
         .map((f) => {
           const full = path.join(paths.audioDir, f);
           try { return { full, mtime: fs.statSync(full).mtimeMs }; } catch { return null; }

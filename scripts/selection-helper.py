@@ -18,6 +18,7 @@ import tkinter as tk
 import urllib.parse
 import urllib.request
 import webbrowser
+import winsound
 
 try:
     import winreg
@@ -377,6 +378,12 @@ class AudioPlayer:
             with self._lock:
                 try:
                     winmm.mciSendStringW(f"close {self._alias}", None, 0, None)
+                    with open(file_path, "rb") as f:
+                        head = f.read(12)
+                    # Native Windows WAV playback when source audio is RIFF/WAVE
+                    if len(head) >= 12 and head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+                        winsound.PlaySound(file_path, winsound.SND_FILENAME | winsound.SND_ASYNC)
+                        return
                     safe_path = file_path.replace('"', "")
                     winmm.mciSendStringW(
                         f'open "{safe_path}" type mpegvideo alias {self._alias}', None, 0, None

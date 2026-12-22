@@ -1,7 +1,7 @@
 {
   "name": "agy-tech-dict",
   "displayName": "AGY 专业词典 (TechDict)",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "零额度消耗的 Antigravity 专业英语词典与技术百科插件，支持英/美真人发音、划词查词、新兴 AI/开发缩写实时检索与 Wikipedia/GitHub/MDN 参考。",
   "author": "205053kyz",
   "repository": "https://github.com/205053kyz/agy-tech-dict",

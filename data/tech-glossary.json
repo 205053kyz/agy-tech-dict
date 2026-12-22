@@ -710,6 +710,22 @@
       "相比传统 WebUI，显存管理更省、复现工作流（JSON/PNG 元数据）与自动化 API 集成能力更强。"
     ]
   },
+  "config": {
+    "display": "Config",
+    "fullName": "Configuration / Configuration File",
+    "uk": "kənˈfɪɡ",
+    "us": "kənˈfɪɡ",
+    "domain": "软件工程 / 运维",
+    "summary": "配置 / 配置文件（系统与应用的运行参数设定）",
+    "details": [
+      "Configuration 的常用简写，指控制软件、框架、服务器或模型行为的参数集合（常见格式如 JSON、YAML、TOML、INI、.env）。",
+      "良好工程实践强调「配置与代码分离」，以便在不同环境（开发/测试/生产）无须改代码即可切换行为。"
+    ],
+    "examples": [
+      "config file（配置文件）",
+      "runtime config（运行时配置）"
+    ]
+  },
   "consensus": {
     "display": "Consensus",
     "fullName": "Distributed Consensus",
