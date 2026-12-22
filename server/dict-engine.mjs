@@ -430,24 +430,107 @@ function extractAcronymExpansion(word, text, allowColonPrefix = false) {
   return '';
 }
 
+function smartTrim(text, maxLen = 340) {
+  const s = String(text || '').replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  const cut = s.slice(0, maxLen);
+  // Prefer ending at a full sentence boundary (. ! ? 。 ！ ？)
+  const sentIdx = Math.max(
+    cut.lastIndexOf('。'),
+    cut.lastIndexOf('！'),
+    cut.lastIndexOf('？'),
+    cut.lastIndexOf('. '),
+    cut.lastIndexOf('! '),
+    cut.lastIndexOf('? ')
+  );
+  if (sentIdx >= Math.floor(maxLen * 0.45)) {
+    return cut.slice(0, sentIdx + 1).trim();
+  }
+  const spaceIdx = cut.lastIndexOf(' ');
+  if (spaceIdx >= Math.floor(maxLen * 0.65)) {
+    return cut.slice(0, spaceIdx).trim() + '…';
+  }
+  return cut.trim() + '…';
+}
+
 async function translateEnToZh(text) {
-  const src = String(text || '').trim().slice(0, 380);
+  const src = String(text || '').trim().slice(0, 480);
   if (!src) return '';
   // Skip if already mostly Chinese
   const zhChars = (src.match(/[\u4e00-\u9fff]/g) || []).length;
-  if (zhChars > src.length * 0.35) return src;
+  if (zhChars > src.length * 0.3) return src;
+
+  const providers = [
+    async () => {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(src)}`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(3800),
+      });
+      if (!res.ok) return '';
+      const j = await res.json();
+      if (!Array.isArray(j?.[0])) return '';
+      return j[0].map((seg) => (Array.isArray(seg) ? seg[0] : '')).join('').trim();
+    },
+    async () => {
+      const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=zh-CN&q=${encodeURIComponent(src)}`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(3800),
+      });
+      if (!res.ok) return '';
+      const j = await res.json();
+      if (Array.isArray(j) && typeof j[0] === 'string') return j[0].trim();
+      if (Array.isArray(j?.[0]) && typeof j[0][0] === 'string') return j[0][0].trim();
+      return '';
+    },
+    async () => {
+      const url = `https://translate.google.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(src)}`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(3800),
+      });
+      if (!res.ok) return '';
+      const j = await res.json();
+      if (!Array.isArray(j?.[0])) return '';
+      return j[0].map((seg) => (Array.isArray(seg) ? seg[0] : '')).join('').trim();
+    },
+  ];
+
+  for (const run of providers) {
+    try {
+      const out = await run();
+      if (out && /[\u4e00-\u9fff]/.test(out)) return out;
+    } catch {
+      // fall through to next translation mirror
+    }
+  }
+  return '';
+}
+
+async function fetchZhWikiPage(title) {
   try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(src)}`;
+    const url = `https://zh.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/\s+/g, '_'))}`;
     const res = await fetch(url, {
-      headers: { 'User-Agent': 'Mozilla/5.0' },
-      signal: AbortSignal.timeout(2800),
+      headers: {
+        'User-Agent': 'AGY-TechDict/1.4',
+        'Accept-Language': 'zh-CN,zh;q=0.9',
+      },
+      signal: AbortSignal.timeout(3000),
     });
-    if (!res.ok) return '';
+    if (!res.ok) return null;
     const j = await res.json();
-    if (!Array.isArray(j?.[0])) return '';
-    return j[0].map((seg) => (Array.isArray(seg) ? seg[0] : '')).join('').trim();
+    if (!j?.extract || j.type === 'disambiguation') return null;
+    const extract = smartTrim(j.extract, 260);
+    if (!/[\u4e00-\u9fff]/.test(extract)) return null;
+    return {
+      title: j.title || title,
+      description: j.description || '',
+      extract,
+      url: j?.content_urls?.desktop?.page || '',
+    };
   } catch {
-    return '';
+    return null;
   }
 }
 
@@ -455,8 +538,8 @@ async function fetchEnWikiPage(title) {
   try {
     const url = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title.replace(/\s+/g, '_'))}`;
     const res = await fetch(url, {
-      headers: { 'User-Agent': 'AGY-TechDict/1.3' },
-      signal: AbortSignal.timeout(2800),
+      headers: { 'User-Agent': 'AGY-TechDict/1.4' },
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return null;
     const j = await res.json();
@@ -464,7 +547,7 @@ async function fetchEnWikiPage(title) {
     return {
       title: j.title || title,
       description: j.description || '',
-      extract: String(j.extract).slice(0, 360),
+      extract: smartTrim(j.extract, 340),
       url: j?.content_urls?.desktop?.page || '',
     };
   } catch {
@@ -513,12 +596,16 @@ async function searchTechWikiHit(word) {
   }
 }
 
+const ZH_TECH_DESC_RE = /(软件|编程|计算机|电脑|协议|网络|框架|库|数据库|语言|算法|人工智能|机器学习|深度学习|扩散|模型|显卡|芯片|系统|浏览器|硬件|处理器|云|加密|服务器|工具|开发|开源|维基|百科|谷歌|微软|苹果|科技|技术)/;
+
 async function fetchWikiSummary(word) {
-  const [directRes, techHitRes] = await Promise.allSettled([
+  const [zhDirectRes, directRes, techHitRes] = await Promise.allSettled([
+    fetchZhWikiPage(word),
     fetchEnWikiPage(word),
     searchTechWikiHit(word),
   ]);
 
+  const zhDirect = zhDirectRes.status === 'fulfilled' ? zhDirectRes.value : null;
   const direct = directRes.status === 'fulfilled' ? directRes.value : null;
   const techHit = techHitRes.status === 'fulfilled' ? techHitRes.value : null;
 
@@ -529,9 +616,28 @@ async function fetchWikiSummary(word) {
   const directIsTech = Boolean(
     direct && (TECH_DESC_RE.test(direct.description) || TECH_DESC_RE.test(direct.extract))
   );
+  const needTechRedirect = Boolean(
+    (!direct || !directIsTech) &&
+    techHit &&
+    techHit.title.toLowerCase() !== (direct?.title || '').toLowerCase()
+  );
+
+  // Prefer native Simplified Chinese Wikipedia when available and no stronger English tech disambiguation overrides it
+  if (zhDirect && (!needTechRedirect || ZH_TECH_DESC_RE.test(`${zhDirect.description} ${zhDirect.extract}`))) {
+    const inferredFullName = extractAcronymExpansion(word, `${direct?.title || ''} ${direct?.extract || ''} ${zhDirect.extract}`);
+    return {
+      title: zhDirect.title,
+      rawTitle: zhDirect.title,
+      description: zhDirect.description,
+      extract: zhDirect.extract,
+      zhExtract: zhDirect.extract,
+      inferredFullName,
+      url: zhDirect.url,
+    };
+  }
 
   // Prefer tech-domain Wikipedia page if direct page is missing or non-tech (e.g. Antigravity -> physics, SDXL -> Stable Diffusion, GRPO -> DeepSeek)
-  if ((!chosen || !directIsTech) && techHit && techHit.title.toLowerCase() !== (direct?.title || '').toLowerCase()) {
+  if (needTechRedirect) {
     const techPage = await fetchEnWikiPage(techHit.title);
     if (techPage) {
       chosen = techPage;
@@ -542,13 +648,29 @@ async function fetchWikiSummary(word) {
 
   if (!chosen) return null;
 
-  const zhExtract = await translateEnToZh(chosen.extract);
+  // Translate both description and extract together in a single request so the whole card is Chinese
+  let zhDescription = chosen.description;
+  let zhExtract = '';
+  if (chosen.description) {
+    const combined = await translateEnToZh(`${chosen.description}\n${chosen.extract}`);
+    if (combined) {
+      const nl = combined.indexOf('\n');
+      if (nl > 0) {
+        zhDescription = combined.slice(0, nl).trim();
+        zhExtract = combined.slice(nl + 1).trim();
+      } else {
+        zhExtract = combined;
+      }
+    }
+  } else {
+    zhExtract = await translateEnToZh(chosen.extract);
+  }
   const inferredFullName = extractAcronymExpansion(word, `${chosen.title} ${chosen.extract} ${snippetHint}`);
 
   return {
     title: matchedViaSnippet ? `${chosen.title}（关联词条）` : chosen.title,
     rawTitle: chosen.title,
-    description: chosen.description,
+    description: zhDescription,
     extract: chosen.extract,
     zhExtract,
     inferredFullName,
@@ -762,7 +884,9 @@ export function createDictEngine(storage) {
     }
 
     const online = { yd, fd, wiki, mdn, github, wikidata };
-    if (yd || fd || wiki || mdn || github || wikidata) {
+    // Avoid permanently caching an untranslated English-only wiki card if translation temporarily failed
+    const wikiTranslationFailed = Boolean(wiki && wiki.extract && !wiki.zhExtract);
+    if (!wikiTranslationFailed && (yd || fd || wiki || mdn || github || wikidata)) {
       storage.setCachedDict(query.toLowerCase(), online);
     }
     return online;

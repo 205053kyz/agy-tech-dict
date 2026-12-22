@@ -20,7 +20,7 @@ const MAX_VOCAB = 500;
 const MAX_CACHE = 600;
 const MAX_AUDIO_FILES = 300;
 const CACHE_TTL_MS = 30 * 24 * 3600 * 1000;
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 
 function atomicWriteJson(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
