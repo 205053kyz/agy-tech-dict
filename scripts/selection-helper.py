@@ -525,6 +525,7 @@ class SelectionSidePaneBridge:
         self.vocab_items = []
         self.vocab_filter = ""
         self.wrap_labels = []
+        self.selectable_texts = []
 
         self.badge_win = None
         self.badge_hide_after = None
@@ -646,7 +647,7 @@ class SelectionSidePaneBridge:
                 elif kind == "mouse_select":
                     self._capture_and_show_badge(ev[1], ev[2])
                 elif kind == "show_badge":
-                    self._show_badge(ev[1], ev[2], ev[3])
+                    self._show_badge(ev[1], ev[2], ev[3], push_parent=bool(ev[4]) if len(ev) > 4 else False)
                 elif kind == "show_drawer":
                     self._show_drawer(ev[1], ev[2])
                 elif kind == "show_loading":
@@ -715,6 +716,29 @@ class SelectionSidePaneBridge:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _get_drawer_selection(self):
+        """Read currently highlighted English candidate directly from any selectable card inside the drawer."""
+        for txt in list(self.selectable_texts):
+            try:
+                if txt.winfo_exists() and txt.tag_ranges("sel"):
+                    raw = txt.get("sel.first", "sel.last")
+                    cand = normalize_english_candidate(raw)
+                    if cand:
+                        return cand
+            except Exception:
+                pass
+        return None
+
+    def _clear_drawer_selections(self, except_widget=None):
+        for txt in list(self.selectable_texts):
+            if txt is except_widget:
+                continue
+            try:
+                if txt.winfo_exists():
+                    txt.tag_remove("sel", "1.0", "end")
+            except Exception:
+                pass
+
     def _handle_hotkey(self):
         fg_hwnd = user32.GetForegroundWindow()
         in_agy = is_antigravity_hwnd(fg_hwnd)
@@ -729,6 +753,14 @@ class SelectionSidePaneBridge:
             return
         host_bounds = get_window_bounds(host_hwnd)
         drawer_open = self.drawer_win is not None
+
+        # Instant chain lookup if user highlighted an English term inside the dictionary drawer itself!
+        if drawer_open and self.drawer_view == "lookup":
+            inner_sel = self._get_drawer_selection()
+            if inner_sel:
+                self._clear_drawer_selections()
+                self._lookup_in_drawer(inner_sel, push_parent=True)
+                return
 
         def _worker():
             word = capture_selected_text()
@@ -847,9 +879,10 @@ class SelectionSidePaneBridge:
             self.drawer_win = None
         self.drawer_rect = None
         self.wrap_labels = []
+        self.selectable_texts = []
         self.interacting = False
 
-    def _show_badge(self, word: str, x: int, y: int):
+    def _show_badge(self, word: str, x: int, y: int, push_parent: bool = False):
         self._hide_badge()
         t = self.theme
         win = tk.Toplevel(self.root)
@@ -867,9 +900,9 @@ class SelectionSidePaneBridge:
 
         lbl_main = tk.Label(
             btn_lookup,
-            text="查词",
+            text="连锁查词" if push_parent else "查词",
             bg=t["pill_bg"],
-            fg=t["fg"],
+            fg=t["accent"] if push_parent else t["fg"],
             font=("Microsoft YaHei UI", 9, "bold"),
             cursor="hand2",
         )
@@ -906,10 +939,18 @@ class SelectionSidePaneBridge:
             for c in children:
                 c.configure(bg=bg)
 
+        def _on_lookup_click(_e):
+            if push_parent:
+                self._hide_badge()
+                self._clear_drawer_selections()
+                self._lookup_in_drawer(word, push_parent=True)
+            else:
+                self._open_word_from_badge(word)
+
         for w_item in (btn_lookup, lbl_main, lbl_hk):
             w_item.bind("<Enter>", lambda _e: _hover(btn_lookup, (lbl_main, lbl_hk), True))
             w_item.bind("<Leave>", lambda _e: _hover(btn_lookup, (lbl_main, lbl_hk), False))
-            w_item.bind("<Button-1>", lambda _e: self._open_word_from_badge(word))
+            w_item.bind("<Button-1>", _on_lookup_click)
 
         for w_item in (btn_speak, lbl_spk):
             w_item.bind("<Enter>", lambda _e: _hover(btn_speak, (lbl_spk,), True))
@@ -962,6 +1003,7 @@ class SelectionSidePaneBridge:
         self._hide_badge()
         self.dock_bounds = host_bounds
         self.wrap_labels = []
+        self.selectable_texts = []
         t = self.theme
 
         px, py, w, h = self._compute_dock_geometry(host_bounds)
@@ -1000,11 +1042,28 @@ class SelectionSidePaneBridge:
         tk.Frame(panel, bg=t["border"], height=1).pack(side="top", fill="x")
         return win, panel, splitter, px, py, w, h
 
+    def _fit_selectable_texts(self):
+        """Recompute exact wrapped displayline height for every read-only selectable Text widget."""
+        for txt in list(self.selectable_texts):
+            try:
+                if not txt.winfo_exists():
+                    continue
+                if txt.winfo_width() < 40:
+                    continue
+                dl = txt.count("1.0", "end", "displaylines")
+                lines = int(dl[0]) if isinstance(dl, tuple) else int(dl or 1)
+                lines = max(1, lines)
+                if int(txt.cget("height")) != lines:
+                    txt.configure(height=lines)
+            except Exception:
+                pass
+
     def _bind_drawer_scroll_and_resize(self, win, canvas, body, body_window, splitter, px, py, w, h):
         """Attach bounded non-overscrolling mousewheel and right-anchored left-edge splitter resize."""
         def _sync_scrollregion(_e=None):
             if not canvas.winfo_exists() or not body.winfo_exists():
                 return
+            self._fit_selectable_texts()
             cw = max(220, canvas.winfo_width())
             ch = max(100, canvas.winfo_height())
             req_h = body.winfo_reqheight()
@@ -1020,34 +1079,40 @@ class SelectionSidePaneBridge:
                     lbl.configure(wraplength=max(180, cw - pad))
                 except Exception:
                     pass
-            _sync_scrollregion()
+            win.after_idle(_sync_scrollregion)
 
         canvas.bind("<Configure>", _on_canvas_configure)
         body.bind("<Configure>", _sync_scrollregion)
 
         def _on_mousewheel(e):
             if not canvas.winfo_exists() or not body.winfo_exists():
-                return
+                return "break"
             view_h = canvas.winfo_height()
             content_h = body.winfo_reqheight()
             # Lock scroll completely when all content fits in viewport (prevents blank gap at top!)
             if content_h <= view_h + 2:
                 canvas.yview_moveto(0.0)
-                return
+                return "break"
             first, last = canvas.yview()
             step = int(-1 * (e.delta / 120))
             if step == 0:
                 step = -1 if e.delta > 0 else 1
             if step < 0 and first <= 0.0:
                 canvas.yview_moveto(0.0)
-                return
+                return "break"
             if step > 0 and last >= 1.0:
-                return
+                return "break"
             canvas.yview_scroll(step, "units")
             if canvas.yview()[0] < 0.0:
                 canvas.yview_moveto(0.0)
+            return "break"
 
         win.bind("<MouseWheel>", _on_mousewheel)
+        for txt in list(self.selectable_texts):
+            try:
+                txt.bind("<MouseWheel>", _on_mousewheel)
+            except Exception:
+                pass
 
         # Left-edge splitter drag to resize drawer width seamlessly (anchored to right edge!)
         right_anchor = px + w
@@ -1064,11 +1129,13 @@ class SelectionSidePaneBridge:
             self.drawer_w = nw
             win.geometry(f"{nw}x{h}+{nx}+{py}")
             win.update_idletasks()
+            self._fit_selectable_texts()
             self.drawer_rect = (nx, py, nx + nw, py + h)
 
         def _end_split(_e):
             self.interacting = False
             w_save = self.drawer_w
+            _sync_scrollregion()
             threading.Thread(
                 target=lambda: self.bridge.save_drawer_width(w_save),
                 daemon=True,
@@ -1080,7 +1147,8 @@ class SelectionSidePaneBridge:
 
         win.geometry(f"{w}x{h}+{px}+{py}")
         win.update_idletasks()
-        _sync_scrollregion()
+        # Trigger exact post-layout height fit for all selectable Text widgets
+        win.after(12, _sync_scrollregion)
         canvas.yview_moveto(0.0)
 
         self.drawer_win = win
@@ -1546,10 +1614,75 @@ class SelectionSidePaneBridge:
         scrollbar.pack(side="right", fill="y")
 
         def _add_wrap_label(parent, **kwargs):
-            pad = kwargs.pop("_pad", 36)
-            lbl = tk.Label(parent, **kwargs)
-            self.wrap_labels.append((lbl, pad))
-            return lbl
+            """
+            Render a seamless, borderless, read-only selectable Text widget that looks identical
+            to a Label, supports mouse drag / double-click selection & Ctrl+C copy, and pops up
+            an instant chain-lookup pill for any highlighted English term!
+            """
+            kwargs.pop("_pad", None)
+            kwargs.pop("wraplength", None)
+            kwargs.pop("anchor", None)
+            kwargs.pop("justify", None)
+            text_val = str(kwargs.pop("text", "") or "")
+            bg_col = kwargs.pop("bg", t["bg"])
+            fg_col = kwargs.pop("fg", t["fg"])
+            font_val = kwargs.pop("font", ("Microsoft YaHei UI", 9))
+
+            est_lines = max(1, text_val.count("\n") + max(1, len(text_val) // 24))
+            txt = tk.Text(
+                parent,
+                bg=bg_col,
+                fg=fg_col,
+                font=font_val,
+                wrap="word",
+                bd=0,
+                highlightthickness=0,
+                padx=0,
+                pady=0,
+                height=min(16, est_lines),
+                selectbackground=t["accent_border"],
+                selectforeground=t["fg"],
+                inactiveselectbackground=t["accent_border"],
+                cursor="xterm",
+                exportselection=False,
+                **kwargs,
+            )
+            txt.insert("1.0", text_val)
+            txt.configure(state="disabled")
+
+            def _on_press(_e, widget=txt):
+                self._hide_badge()
+                self._clear_drawer_selections(except_widget=widget)
+
+            def _on_select_release(e, widget=txt):
+                def _check_sel():
+                    try:
+                        if not widget.winfo_exists() or not widget.tag_ranges("sel"):
+                            return
+                        raw = widget.get("sel.first", "sel.last")
+                        cand = normalize_english_candidate(raw)
+                        if not cand:
+                            return
+                        # Skip pill if user just highlighted the exact same headword already open
+                        cur_w = str((self.current_data or {}).get("word") or "").lower()
+                        if cand.lower() == cur_w:
+                            return
+                        self._show_badge(cand, e.x_root, e.y_root, push_parent=True)
+                        threading.Thread(
+                            target=lambda w_p=cand: self.bridge.prefetch_audio(w_p),
+                            daemon=True,
+                        ).start()
+                    except Exception:
+                        pass
+
+                win.after(15, _check_sel)
+
+            txt.bind("<ButtonPress-1>", _on_press, add="+")
+            txt.bind("<ButtonRelease-1>", _on_select_release, add="+")
+            txt.bind("<Double-Button-1>", _on_select_release, add="+")
+
+            self.selectable_texts.append(txt)
+            return txt
 
         init_wrap = max(240, w - 58)
 

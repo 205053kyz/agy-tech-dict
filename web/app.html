@@ -620,6 +620,31 @@
     display: none;
   }
   .status-banner.show { display: block; }
+
+  .sel-pill {
+    position: fixed;
+    display: none;
+    align-items: center;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-secondary);
+    border-radius: 9px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.16);
+    padding: 2px;
+    z-index: 120;
+  }
+  .sel-pill.show { display: inline-flex; }
+  .sel-pill button {
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    padding: 5px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    border-radius: 7px;
+  }
+  .sel-pill button:hover { background: var(--bg-tertiary); color: var(--accent); }
+  .sel-pill .sep { width: 1px; height: 15px; background: var(--border-primary); }
 </style>
 </head>
 <body>
@@ -787,6 +812,11 @@
   </div>
 </div>
 
+<div id="selPill" class="sel-pill">
+  <button id="selLookupBtn" style="color:var(--accent);">连锁查词</button>
+  <span class="sep"></span>
+  <button id="selSpeakBtn">发音</button>
+</div>
 <div id="toast" class="toast"></div>
 <audio id="audioPlayer" preload="none"></audio>
 
@@ -1565,6 +1595,59 @@
 
   document.addEventListener("click", (e) => {
     if (!e.target.closest(".search-wrap")) $("suggestList").classList.remove("show");
+    if (!e.target.closest("#selPill")) $("selPill").classList.remove("show");
+  });
+
+  // In-panel chain lookup: highlight or double-click any English word inside definitions/wiki/examples
+  let pendingSelWord = "";
+  function normalizeEnglishSel(raw) {
+    let s = String(raw || "").trim();
+    if (!s || s.length > 60 || /[\r\n{};=<>\\]/.test(s)) return "";
+    s = s.replace(/^[\s"'`“”‘’()[\]{}<>,.;:!?*#@/|—–-]+/, "").replace(/\(\)\s*$/, "").replace(/[\s"'`“”‘’()[\]{}<>,.;:!?*#@/|—–-]+$/, "").replace(/\s+/g, " ").trim();
+    if (s.length < 2 || !/[A-Za-z]/.test(s) || /[\u4e00-\u9fff]/.test(s)) return "";
+    if (s.split(" ").length > 4 || !/^[A-Za-z][A-Za-z0-9_./+\- ']*$/.test(s)) return "";
+    return s;
+  }
+  function checkPanelSelection() {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) {
+      $("selPill").classList.remove("show");
+      return;
+    }
+    const anchorEl = sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement;
+    if (!anchorEl || !anchorEl.closest("#lookupContent")) return;
+    const cand = normalizeEnglishSel(sel.toString());
+    if (!cand || (currentLookup?.word && cand.toLowerCase() === String(currentLookup.word).toLowerCase())) {
+      $("selPill").classList.remove("show");
+      return;
+    }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (!rect || (rect.width === 0 && rect.height === 0)) return;
+    pendingSelWord = cand;
+    const pill = $("selPill");
+    pill.classList.add("show");
+    const pw = pill.offsetWidth || 120;
+    const ph = pill.offsetHeight || 30;
+    const left = Math.max(8, Math.min(window.innerWidth - pw - 8, rect.left + rect.width / 2 - pw / 2));
+    const top = rect.top > ph + 10 ? rect.top - ph - 8 : rect.bottom + 8;
+    pill.style.left = `${left}px`;
+    pill.style.top = `${top}px`;
+  }
+  $("lookupContent").addEventListener("mouseup", () => setTimeout(checkPanelSelection, 15));
+  $("lookupContent").addEventListener("dblclick", () => setTimeout(checkPanelSelection, 15));
+  $("selLookupBtn").addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    if (!pendingSelWord) return;
+    const w = pendingSelWord;
+    $("selPill").classList.remove("show");
+    window.getSelection()?.removeAllRanges();
+    if (currentLookup?.ok) navStack.push(currentLookup);
+    doLookup(w, { keepStack: true });
+  });
+  $("selSpeakBtn").addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    if (!pendingSelWord) return;
+    playAudio(pendingSelWord, "us", null);
   });
 
   // Global panel keyboard shortcuts
