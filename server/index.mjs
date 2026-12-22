@@ -97,8 +97,17 @@ export function createTechDictServer(opts = {}) {
           if (req.method === 'GET' && urlObj.pathname === '/api/lookup') {
             const word = urlObj.searchParams.get('word') || '';
             const source = urlObj.searchParams.get('source') || 'selection';
-            const data = await engine.lookupWord(word);
+            const fast = urlObj.searchParams.get('fast') !== '0';
+            const data = await engine.lookupWord(word, { fast });
             if (data.ok) emitCapturedWord(data.word, source);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ...data, sidePaneVisible: isSidePaneVisible() }));
+            return;
+          }
+
+          if (req.method === 'GET' && urlObj.pathname === '/api/enrich') {
+            const word = urlObj.searchParams.get('word') || '';
+            const data = await engine.enrichWord(word);
             res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ...data, sidePaneVisible: isSidePaneVisible() }));
             return;
@@ -298,13 +307,28 @@ export function createTechDictServer(opts = {}) {
     {
       name: 'dict_lookup',
       title: 'Lookup Word (App-only)',
-      description: 'App-only zero-quota dictionary lookup combining local tech glossary, custom terms, Youdao academic/special dictionary, Free Dictionary, and Wikipedia fallback.',
+      description: 'App-only zero-quota dictionary lookup combining local tech glossary, offline basic dictionary, custom terms, Youdao academic/special dictionary, Free Dictionary, GitHub, and Wikipedia.',
       inputSchema: {
         type: 'object',
         properties: {
           word: { type: 'string' },
           skipCache: { type: 'boolean' },
           skipHistory: { type: 'boolean' },
+          fast: { type: 'boolean' },
+        },
+        required: ['word'],
+        additionalProperties: false,
+      },
+      _meta: { ui: { visibility: ['app'] } },
+    },
+    {
+      name: 'dict_enrich',
+      title: 'Enrich Word With Online Encyclopedia (App-only)',
+      description: 'App-only progressive background enrichment returning full online encyclopedia/GitHub/examples after an instant fast lookup.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          word: { type: 'string' },
         },
         required: ['word'],
         additionalProperties: false,
@@ -505,7 +529,7 @@ export function createTechDictServer(opts = {}) {
             ? lastCapturedEvent.word
             : '';
         const word = argWord || recentCapturedWord;
-        const lookup = word ? await engine.lookupWord(word) : null;
+        const lookup = word ? await engine.lookupWord(word, { fast: true }) : null;
         const state = buildInitialState(lookup);
         const summaryText = lookup?.ok
           ? `已在右侧栏专业词典中打开「${lookup.display}」：${lookup.summary}`
@@ -524,6 +548,7 @@ export function createTechDictServer(opts = {}) {
         const data = await engine.lookupWord(args.word, {
           skipCache: Boolean(args.skipCache),
           skipHistory: Boolean(args.skipHistory),
+          fast: Boolean(args.fast),
         });
         return {
           jsonrpc: '2.0',
@@ -533,6 +558,20 @@ export function createTechDictServer(opts = {}) {
             structuredContent: {
               lookup: data,
               history: storage.getHistory().slice(0, 40),
+            },
+          },
+        };
+      }
+
+      if (name === 'dict_enrich') {
+        const data = await engine.enrichWord(args.word);
+        return {
+          jsonrpc: '2.0',
+          id,
+          result: {
+            content: [],
+            structuredContent: {
+              lookup: data,
             },
           },
         };
@@ -581,7 +620,7 @@ export function createTechDictServer(opts = {}) {
         );
         let lookup = null;
         if (hasNew) {
-          lookup = await engine.lookupWord(lastCapturedEvent.word);
+          lookup = await engine.lookupWord(lastCapturedEvent.word, { fast: true });
         }
         return {
           jsonrpc: '2.0',

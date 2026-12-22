@@ -1221,7 +1221,7 @@
 
     html += `
       <div class="source-footer">
-        <span>词源：${esc((data.sources || []).join(" · ") || "本地解析")}${data.fromCache ? "（已缓存）" : ""}</span>
+        <span>词源：${esc((data.sources || []).join(" · ") || "本地解析")}${data.fromCache ? "（已缓存）" : ""}${data.enriching ? " · 正在补全百科..." : ""}</span>
         <button id="refreshWordBtn" class="icon-btn" title="强制刷新在线词库">↻ 刷新</button>
       </div>
     `;
@@ -1389,6 +1389,18 @@
     });
   }
 
+  function triggerEnrich(lookupData) {
+    if (!lookupData?.ok || !lookupData.enriching || !lookupData.word) return;
+    const targetWord = String(lookupData.word).toLowerCase();
+    callTool("dict_enrich", { word: lookupData.word })
+      .then((res) => {
+        if (res?.lookup?.ok && currentLookup && String(currentLookup.word || "").toLowerCase() === targetWord) {
+          renderLookup(res.lookup);
+        }
+      })
+      .catch(() => {});
+  }
+
   async function doLookup(word, opts = {}) {
     const q = String(word || "").trim();
     if (!q) return;
@@ -1399,13 +1411,18 @@
     switchTab("lookup");
     $("lookupContent").innerHTML = `<div class="section"><p style="margin:0;color:var(--text-tertiary);">正在查询 <b>${esc(q)}</b>...</p></div>`;
     try {
-      const res = await callTool("dict_lookup", { word: q, skipCache: Boolean(opts.skipCache) });
+      const res = await callTool("dict_lookup", {
+        word: q,
+        skipCache: Boolean(opts.skipCache),
+        fast: !opts.skipCache,
+      });
       if (res?.history) {
         appState.history = res.history;
         renderHistory();
       }
       if (res?.lookup) {
         renderLookup(res.lookup);
+        triggerEnrich(res.lookup);
         const ap = appState.settings.autoPlay;
         if (ap === "uk" || ap === "us") {
           void playAudio(res.lookup.word, ap, $(ap === "uk" ? "playUkBtn" : "playUsBtn"));
@@ -1453,6 +1470,7 @@
           navStack.length = 0;
           switchTab("lookup");
           renderLookup(res.lookup);
+          triggerEnrich(res.lookup);
           const ap = appState.settings.autoPlay;
           if (ap === "uk" || ap === "us") {
             void playAudio(res.lookup.word, ap, $(ap === "uk" ? "playUkBtn" : "playUsBtn"));
@@ -1479,6 +1497,7 @@
       $("searchInput").value = sc.initialLookup.display || sc.initialLookup.word || "";
       $("clearBtn").classList.add("show");
       renderLookup(sc.initialLookup);
+      triggerEnrich(sc.initialLookup);
     }
     ensurePolling();
   }

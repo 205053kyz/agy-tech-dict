@@ -159,12 +159,12 @@ def is_key_down(vk: int) -> bool:
     return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 
 
-def wait_modifiers_released(timeout_s: float = 0.28):
+def wait_modifiers_released(timeout_s: float = 0.16):
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         if not (is_key_down(VK_MENU) or is_key_down(VK_CONTROL) or is_key_down(VK_SHIFT)):
             break
-        time.sleep(0.015)
+        time.sleep(0.008)
 
 
 def get_window_scale(hwnd) -> float:
@@ -309,13 +309,13 @@ def set_clipboard_text(text: str):
 
 
 def send_ctrl_c():
-    wait_modifiers_released(0.28)
+    wait_modifiers_released(0.16)
     user32.keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0)
     user32.keybd_event(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0)
-    time.sleep(0.02)
+    time.sleep(0.008)
     user32.keybd_event(VK_CONTROL, 0, 0, 0)
     user32.keybd_event(VK_C, 0, 0, 0)
-    time.sleep(0.018)
+    time.sleep(0.010)
     user32.keybd_event(VK_C, 0, KEYEVENTF_KEYUP, 0)
     user32.keybd_event(VK_CONTROL, 0, KEYEVENTF_KEYUP, 0)
 
@@ -352,14 +352,14 @@ def capture_selected_text():
     seq_before = user32.GetClipboardSequenceNumber()
     send_ctrl_c()
     captured = None
-    deadline = time.time() + 0.22
+    deadline = time.time() + 0.18
     while time.time() < deadline:
-        time.sleep(0.018)
+        time.sleep(0.008)
         if user32.GetClipboardSequenceNumber() != seq_before:
             captured = get_clipboard_text()
             break
     if prev_text is not None and captured is not None:
-        time.sleep(0.018)
+        time.sleep(0.010)
         set_clipboard_text(prev_text)
     return normalize_english_candidate(captured or "")
 
@@ -393,22 +393,26 @@ class BridgeClient:
         self.base = f"http://127.0.0.1:{port}"
         self.token = token
 
-    def _request(self, path: str, method="GET", body=None):
+    def _request(self, path: str, method="GET", body=None, timeout=8):
         data = None
         headers = {"x-dict-token": self.token}
         if body is not None:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=8) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
     def health(self):
-        return self._request("/api/health")
+        return self._request("/api/health", timeout=2)
 
-    def lookup(self, word: str, source="selection"):
-        q = urllib.parse.urlencode({"word": word, "source": source})
-        return self._request(f"/api/lookup?{q}")
+    def lookup(self, word: str, source="selection", fast=True):
+        q = urllib.parse.urlencode({"word": word, "source": source, "fast": "1" if fast else "0"})
+        return self._request(f"/api/lookup?{q}", timeout=4 if fast else 10)
+
+    def enrich(self, word: str):
+        q = urllib.parse.urlencode({"word": word})
+        return self._request(f"/api/enrich?{q}", timeout=12)
 
     def audio(self, word: str, accent="us"):
         q = urllib.parse.urlencode({"word": word, "accent": accent})
@@ -506,6 +510,7 @@ class SelectionSidePaneBridge:
         self.badge_hide_after = None
         self.badge_rect = None
         self.last_host_hwnd = None
+        self.lookup_gen = 0
         self._running = True
 
         self._start_monitors()
@@ -624,12 +629,67 @@ class SelectionSidePaneBridge:
                     self._show_badge(ev[1], ev[2], ev[3])
                 elif kind == "show_drawer":
                     self._show_drawer(ev[1], ev[2])
+                elif kind == "show_loading":
+                    gen, word, bounds = ev[1], ev[2], ev[3]
+                    if gen == self.lookup_gen:
+                        self._show_drawer(
+                            {
+                                "ok": True,
+                                "word": word,
+                                "display": word,
+                                "summary": "正在检索在线词库与百科...",
+                                "sources": ["实时检索中..."],
+                                "enriching": True,
+                            },
+                            bounds,
+                        )
+                elif kind == "update_drawer":
+                    gen, res, bounds = ev[1], ev[2], ev[3]
+                    if gen == self.lookup_gen and self.drawer_win is not None:
+                        self._show_drawer(res, bounds)
                 elif kind == "hide_drawer":
                     self._hide_drawer()
         except queue.Empty:
             pass
         if self._running:
             self.root.after(40, self._process_events)
+
+    def _run_progressive_lookup(self, word: str, source: str, host_bounds, clear_stack: bool = True, allow_skeleton: bool = True):
+        self.lookup_gen += 1
+        gen = self.lookup_gen
+        if clear_stack:
+            self.nav_stack.clear()
+
+        finished = threading.Event()
+        if allow_skeleton:
+            def _skeleton_timer():
+                if not finished.wait(0.14):
+                    self.events.put(("show_loading", gen, word, host_bounds))
+
+            threading.Thread(target=_skeleton_timer, daemon=True).start()
+
+        def _worker():
+            try:
+                res = self.bridge.lookup(word, source=source, fast=True)
+                finished.set()
+                if not res or not res.get("ok"):
+                    return
+                if res.get("sidePaneVisible"):
+                    return
+                if gen != self.lookup_gen:
+                    return
+                self.events.put(("show_drawer", res, host_bounds))
+                if res.get("enriching"):
+                    try:
+                        full = self.bridge.enrich(res.get("word") or word)
+                        if full and full.get("ok") and not full.get("sidePaneVisible") and gen == self.lookup_gen:
+                            self.events.put(("update_drawer", gen, full, host_bounds))
+                    except Exception:
+                        pass
+            except Exception:
+                finished.set()
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _handle_hotkey(self):
         fg_hwnd = user32.GetForegroundWindow()
@@ -661,16 +721,7 @@ class SelectionSidePaneBridge:
                         pass
                 return
 
-            try:
-                res = self.bridge.lookup(word, source="hotkey")
-                if not res or not res.get("ok"):
-                    return
-                if res.get("sidePaneVisible"):
-                    return
-                self.nav_stack.clear()
-                self.events.put(("show_drawer", res, host_bounds))
-            except Exception:
-                pass
+            self._run_progressive_lookup(word, "hotkey", host_bounds, clear_stack=True, allow_skeleton=True)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -682,7 +733,7 @@ class SelectionSidePaneBridge:
         self.last_host_hwnd = fg_hwnd
 
         def _worker():
-            time.sleep(0.055)
+            time.sleep(0.035)
             # Re-verify Antigravity is still foreground before reading selection
             if not is_antigravity_hwnd(user32.GetForegroundWindow()):
                 return
@@ -696,20 +747,7 @@ class SelectionSidePaneBridge:
     def _open_word_from_badge(self, word: str):
         self._hide_badge()
         host_bounds = get_window_bounds(self.last_host_hwnd)
-
-        def _worker():
-            try:
-                res = self.bridge.lookup(word, source="pill")
-                if not res or not res.get("ok"):
-                    return
-                if res.get("sidePaneVisible"):
-                    return
-                self.nav_stack.clear()
-                self.events.put(("show_drawer", res, host_bounds))
-            except Exception:
-                pass
-
-        threading.Thread(target=_worker, daemon=True).start()
+        self._run_progressive_lookup(word, "pill", host_bounds, clear_stack=True, allow_skeleton=True)
 
     def _lookup_in_drawer(self, word: str, push_parent: bool = False):
         q = (word or "").strip()
@@ -717,19 +755,8 @@ class SelectionSidePaneBridge:
             return
         if push_parent and self.current_data:
             self.nav_stack.append(self.current_data)
-        elif not push_parent:
-            self.nav_stack.clear()
         bounds = self.dock_bounds
-
-        def _worker():
-            try:
-                res = self.bridge.lookup(q, source="drawer")
-                if res and res.get("ok"):
-                    self.events.put(("show_drawer", res, bounds))
-            except Exception:
-                pass
-
-        threading.Thread(target=_worker, daemon=True).start()
+        self._run_progressive_lookup(q, "drawer", bounds, clear_stack=not push_parent, allow_skeleton=True)
 
     def _go_back(self):
         if not self.nav_stack:
@@ -885,11 +912,9 @@ class SelectionSidePaneBridge:
     def _show_drawer(self, data: dict, host_bounds=None):
         """
         Render a sleek borderless right-edge docked panel aligned pixel-perfectly
-        to Antigravity's right panel slot, with a draggable left splitter border.
+        to Antigravity's right panel slot, reusing the live window when open to avoid flicker.
         """
         self._hide_badge()
-        self._hide_drawer()
-
         self.current_data = data
         self.dock_bounds = host_bounds
         self.wrap_labels = []
@@ -897,12 +922,24 @@ class SelectionSidePaneBridge:
 
         px, py, w, h = self._compute_dock_geometry(host_bounds)
 
-        win = tk.Toplevel(self.root)
-        win.overrideredirect(True)
-        win.attributes("-topmost", True)
-        win.configure(bg=t["bg"])
-        win.bind("<Escape>", lambda _e: self._hide_drawer())
-        win.bind("<Alt-Left>", lambda _e: self._go_back())
+        reused = False
+        if self.drawer_win is not None:
+            try:
+                if self.drawer_win.winfo_exists():
+                    win = self.drawer_win
+                    for child in win.winfo_children():
+                        child.destroy()
+                    reused = True
+            except Exception:
+                self._hide_drawer()
+
+        if not reused:
+            win = tk.Toplevel(self.root)
+            win.overrideredirect(True)
+            win.attributes("-topmost", True)
+            win.configure(bg=t["bg"])
+            win.bind("<Escape>", lambda _e: self._hide_drawer())
+            win.bind("<Alt-Left>", lambda _e: self._go_back())
 
         # Left splitter edge (drag left/right to resize drawer width like native Antigravity splitter!)
         splitter = tk.Frame(win, bg=t["splitter"], width=5, cursor="sb_h_double_arrow")
@@ -1065,9 +1102,12 @@ class SelectionSidePaneBridge:
         footer.pack(side="bottom", fill="x")
         tk.Frame(panel, bg=t["border"], height=1).pack(side="bottom", fill="x")
 
+        src_text = " · ".join(data.get("sources") or ["本地词库"])
+        if data.get("enriching"):
+            src_text += " · 正在补全百科..."
         tk.Label(
             footer,
-            text=" · ".join(data.get("sources") or ["本地词库"]),
+            text=src_text,
             bg=t["header"],
             fg=t["muted"],
             font=("Microsoft YaHei UI", 8),

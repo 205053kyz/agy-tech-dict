@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BUILTIN_GLOSSARY_PATH = path.resolve(__dirname, '../data/tech-glossary.json');
+const OFFLINE_BASIC_PATH = path.resolve(__dirname, '../data/offline-basic.json.gz');
 
 const TECH_MAJOR_PRIORITY = [
   '计算机科学技术',
@@ -44,6 +46,60 @@ function loadBuiltinGlossary() {
 }
 
 const BUILTIN_GLOSSARY = loadBuiltinGlossary();
+
+let offlineBasicCache = null;
+function getOfflineBasicDict() {
+  if (offlineBasicCache !== null) return offlineBasicCache;
+  try {
+    if (!fs.existsSync(OFFLINE_BASIC_PATH)) {
+      offlineBasicCache = {};
+      return offlineBasicCache;
+    }
+    const gz = fs.readFileSync(OFFLINE_BASIC_PATH);
+    offlineBasicCache = JSON.parse(zlib.gunzipSync(gz).toString('utf8'));
+  } catch {
+    offlineBasicCache = {};
+  }
+  return offlineBasicCache;
+}
+
+// Warm offline 14.6k basic dictionary right after MCP startup without blocking handshake
+setTimeout(() => {
+  getOfflineBasicDict();
+}, 80).unref();
+
+function findOfflineBasic(query) {
+  const dict = getOfflineBasicDict();
+  const key = String(query || '').trim().toLowerCase();
+  if (!key) return null;
+  let entry = dict[key];
+  if (!entry && key.length > 4) {
+    // Simple morphological fallback for common inflections (-s, -es, -ed, -ing)
+    const cands = [];
+    if (key.endsWith('ies')) cands.push(key.slice(0, -3) + 'y');
+    if (key.endsWith('es')) cands.push(key.slice(0, -2));
+    if (key.endsWith('s')) cands.push(key.slice(0, -1));
+    if (key.endsWith('ied')) cands.push(key.slice(0, -3) + 'y');
+    if (key.endsWith('ed')) cands.push(key.slice(0, -2), key.slice(0, -1));
+    if (key.endsWith('ing')) cands.push(key.slice(0, -3), key.slice(0, -3) + 'e');
+    for (const c of cands) {
+      if (dict[c]) {
+        entry = dict[c];
+        break;
+      }
+    }
+  }
+  if (!entry || !Array.isArray(entry)) return null;
+  const defs = String(entry[0] || '')
+    .split('\n')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!defs.length) return null;
+  const tags = String(entry[1] || '')
+    .split(/\s+/)
+    .filter(Boolean);
+  return { basicDefs: defs, examTags: tags };
+}
 
 /**
  * Clean raw selected/copied text into a dictionary query.
@@ -145,11 +201,11 @@ function majorRank(major) {
   return idx >= 0 ? idx : 99;
 }
 
-async function fetchYoudao(word) {
+async function fetchYoudao(word, timeoutMs = 4500) {
   const url = `https://dict.youdao.com/jsonapi?q=${encodeURIComponent(word)}`;
   const res = await fetch(url, {
     headers: FETCH_HEADERS,
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) throw new Error(`Youdao HTTP ${res.status}`);
   const j = await res.json();
@@ -650,6 +706,8 @@ async function fetchMdnDocs(word) {
 }
 
 export function createDictEngine(storage) {
+  const enrichJobs = new Map();
+
   function findLocalTerm(query) {
     const key = query.toLowerCase();
     const custom = storage.getCustomGlossary();
@@ -663,6 +721,65 @@ export function createDictEngine(storage) {
     return null;
   }
 
+  async function fetchOnlineBundle(query, { queryForOnline, runEncyclopedia, localTech, ydPre = null }) {
+    const [ydRes, fdRes, wikiRes, mdnRes] = await Promise.allSettled([
+      ydPre ? Promise.resolve(ydPre) : fetchYoudao(queryForOnline),
+      fetchFreeDict(query),
+      runEncyclopedia ? fetchWikiSummary(query) : Promise.resolve(null),
+      runEncyclopedia ? fetchMdnDocs(query) : Promise.resolve(null),
+    ]);
+
+    const yd = ydRes.status === 'fulfilled' ? ydRes.value : null;
+    const fd = fdRes.status === 'fulfilled' ? fdRes.value : null;
+    let wiki = wikiRes.status === 'fulfilled' ? wikiRes.value : null;
+    const mdn = mdnRes.status === 'fulfilled' ? mdnRes.value : null;
+
+    if (!wiki && yd?.ydWikiSummary) {
+      wiki = {
+        title: query,
+        description: '',
+        extract: yd.ydWikiSummary,
+        zhExtract: yd.ydWikiSummary,
+        url: '',
+      };
+    }
+
+    const ydHasDef = Boolean(yd && (yd.basicDefs.length > 0 || yd.domainDefs.length > 0));
+    const needEmergingLookup =
+      runEncyclopedia &&
+      !localTech &&
+      (!ydHasDef || (!wiki && looksLikeTechTermOrAcronym(query)));
+
+    let github = null;
+    let wikidata = null;
+    if (needEmergingLookup) {
+      const [ghRes, wdRes] = await Promise.allSettled([
+        fetchGithubProject(query),
+        !ydHasDef ? fetchWikidataEntity(query) : Promise.resolve(null),
+      ]);
+      github = ghRes.status === 'fulfilled' ? ghRes.value : null;
+      wikidata = wdRes.status === 'fulfilled' ? wdRes.value : null;
+    }
+
+    const online = { yd, fd, wiki, mdn, github, wikidata };
+    if (yd || fd || wiki || mdn || github || wikidata) {
+      storage.setCachedDict(query.toLowerCase(), online);
+    }
+    return online;
+  }
+
+  function ensureEnrichJob(query, params) {
+    const key = query.toLowerCase();
+    if (enrichJobs.has(key)) return enrichJobs.get(key);
+    const job = fetchOnlineBundle(query, params)
+      .catch(() => null)
+      .finally(() => {
+        enrichJobs.delete(key);
+      });
+    enrichJobs.set(key, job);
+    return job;
+  }
+
   async function lookupWord(rawInput, opts = {}) {
     const query = normalizeQuery(rawInput);
     if (!query) {
@@ -670,72 +787,59 @@ export function createDictEngine(storage) {
     }
 
     const localTech = findLocalTerm(query);
+    const offlineBasic = !localTech ? findOfflineBasic(query) : null;
     const rawTokens = opts.skipSubLookup ? [] : splitIdentifier(query);
     const hasExplicitDelimiter = /[_\-./\s]/.test(query);
     // Avoid breaking known brand/product PascalCase names (e.g. ComfyUI, PyTorch, DeepGEMM) from encyclopedia lookup
     const isCodeCompound =
       rawTokens.length >= 2 &&
-      (hasExplicitDelimiter || rawTokens.length >= 3 || (!localTech && !looksLikeTechTermOrAcronym(query)));
-    const tokens = localTech && !hasExplicitDelimiter ? [] : rawTokens;
-    const isCompound = tokens.length >= 2 && (hasExplicitDelimiter || !localTech);
+      (hasExplicitDelimiter || rawTokens.length >= 3 || (!localTech && !offlineBasic && !looksLikeTechTermOrAcronym(query)));
+    const tokens = (localTech || offlineBasic) && !hasExplicitDelimiter ? [] : rawTokens;
+    const isCompound = tokens.length >= 2 && (hasExplicitDelimiter || (!localTech && !offlineBasic));
     const spokenPhrase = isCodeCompound ? tokens.join(' ') : query;
     const cacheKey = query.toLowerCase();
+    const fastMode = Boolean(opts.fast);
 
     let online = opts.skipCache ? null : storage.getCachedDict(cacheKey);
     let fromCache = Boolean(online);
+    let enriching = false;
     const sources = [];
     if (localTech) {
       sources.push(localTech.source === 'custom' ? '自定义术语库' : '内置专业技术词库');
+    } else if (offlineBasic) {
+      sources.push('离线基础词库');
     }
 
+    const queryForOnline = isCodeCompound ? spokenPhrase : query;
+    const runEncyclopedia = !opts.skipSubLookup && (!isCodeCompound || (!hasExplicitDelimiter && tokens.length === 2));
+
     if (!online) {
-      const queryForOnline = isCodeCompound ? spokenPhrase : query;
-      const runEncyclopedia = !opts.skipSubLookup && (!isCodeCompound || (!hasExplicitDelimiter && tokens.length === 2));
-      const [ydRes, fdRes, wikiRes, mdnRes] = await Promise.allSettled([
-        fetchYoudao(queryForOnline),
-        fetchFreeDict(query),
-        runEncyclopedia ? fetchWikiSummary(query) : Promise.resolve(null),
-        runEncyclopedia ? fetchMdnDocs(query) : Promise.resolve(null),
-      ]);
-
-      const yd = ydRes.status === 'fulfilled' ? ydRes.value : null;
-      const fd = fdRes.status === 'fulfilled' ? fdRes.value : null;
-      let wiki = wikiRes.status === 'fulfilled' ? wikiRes.value : null;
-      const mdn = mdnRes.status === 'fulfilled' ? mdnRes.value : null;
-
-      if (!wiki && yd?.ydWikiSummary) {
-        wiki = {
-          title: query,
-          description: '',
-          extract: yd.ydWikiSummary,
-          zhExtract: yd.ydWikiSummary,
-          url: '',
-        };
-      }
-
-      // Stage 2: Dynamic emerging acronym / open-source project lookup (GitHub + Wikidata)
-      // Triggered when the term is not in built-in glossary and conventional dictionaries miss it,
-      // or looks like a modern tech acronym / tool name not yet covered by Wikipedia.
-      const ydHasDef = Boolean(yd && (yd.basicDefs.length > 0 || yd.domainDefs.length > 0));
-      const needEmergingLookup =
-        runEncyclopedia &&
-        !localTech &&
-        (!ydHasDef || (!wiki && looksLikeTechTermOrAcronym(query)));
-
-      let github = null;
-      let wikidata = null;
-      if (needEmergingLookup) {
-        const [ghRes, wdRes] = await Promise.allSettled([
-          fetchGithubProject(query),
-          !ydHasDef ? fetchWikidataEntity(query) : Promise.resolve(null),
-        ]);
-        github = ghRes.status === 'fulfilled' ? ghRes.value : null;
-        wikidata = wdRes.status === 'fulfilled' ? wdRes.value : null;
-      }
-
-      online = { yd, fd, wiki, mdn, github, wikidata };
-      if (yd || fd || wiki || mdn || github || wikidata) {
-        storage.setCachedDict(cacheKey, online);
+      if (fastMode) {
+        // Instant-First Fast Path:
+        // 1) If hit in local tech glossary (474 terms) or offline basic dict (14.6k words), return in 0ms!
+        //    Trigger full online enrichment (Wikipedia / GitHub / MDN / Youdao examples) in background.
+        // 2) Otherwise fetch only the fastest Youdao endpoint (1.4s timeout) and trigger full enrichment in background.
+        if ((localTech || offlineBasic) && !isCodeCompound) {
+          enriching = !opts.skipSubLookup;
+          if (enriching) {
+            ensureEnrichJob(query, { queryForOnline, runEncyclopedia, localTech });
+          }
+          online = { yd: null, fd: null, wiki: null, mdn: null, github: null, wikidata: null };
+        } else {
+          let ydFast = null;
+          try {
+            ydFast = await fetchYoudao(queryForOnline, 1400);
+          } catch {
+            ydFast = null;
+          }
+          online = { yd: ydFast, fd: null, wiki: null, mdn: null, github: null, wikidata: null };
+          if (runEncyclopedia) {
+            enriching = true;
+            ensureEnrichJob(query, { queryForOnline, runEncyclopedia, localTech, ydPre: ydFast });
+          }
+        }
+      } else {
+        online = await fetchOnlineBundle(query, { queryForOnline, runEncyclopedia, localTech });
       }
     }
 
@@ -752,7 +856,7 @@ export function createDictEngine(storage) {
     let compoundTranslation = null;
     const shouldSynthesizeCompound =
       isCompound &&
-      (hasExplicitDelimiter || rawTokens.length >= 3 || (!github && !wiki && !(yd?.basicDefs?.length)));
+      (hasExplicitDelimiter || rawTokens.length >= 3 || (!enriching && !github && !wiki && !(yd?.basicDefs?.length)));
 
     if (shouldSynthesizeCompound) {
       const subResults = await Promise.all(
@@ -761,6 +865,7 @@ export function createDictEngine(storage) {
             skipHistory: true,
             skipSubLookup: true,
             skipCache: Boolean(opts.skipCache),
+            fast: fastMode,
           });
           const shortGloss = extractShortChineseGloss(r);
           return {
@@ -837,18 +942,23 @@ export function createDictEngine(storage) {
       wikidata?.inferredFullName ||
       (shouldSynthesizeCompound && spokenPhrase !== query ? spokenPhrase : '');
 
+    const mergedBasicDefs =
+      yd?.basicDefs?.length ? yd.basicDefs : (offlineBasic?.basicDefs || []);
+    const mergedExamTags =
+      yd?.examTags?.length ? yd.examTags : (offlineBasic?.examTags || []);
+
     const summary =
       localTech?.summary ||
       compoundTranslation?.combined ||
       (yd?.domainDefs?.[0] ? `[${yd.domainDefs[0].major}] ${yd.domainDefs[0].meanings.slice(0, 2).join('；')}` : '') ||
-      yd?.basicDefs?.[0] ||
+      mergedBasicDefs[0] ||
       github?.zhDescription ||
       wiki?.zhExtract?.slice(0, 120) ||
       wikidata?.zhDescription ||
       yd?.fanyiTran ||
       yd?.webTrans?.slice(0, 3).join('；') ||
       wiki?.extract?.slice(0, 100) ||
-      '暂无中文释义';
+      (enriching ? '正在检索在线词库与百科...' : '暂无中文释义');
 
     const domain =
       localTech?.domain ||
@@ -886,11 +996,11 @@ export function createDictEngine(storage) {
           }
         : null,
       compoundTranslation,
-      basicDefs: yd?.basicDefs || [],
+      basicDefs: mergedBasicDefs,
       domainDefs: yd?.domainDefs || [],
       webTrans: yd?.webTrans || [],
       wordForms: yd?.wordForms || [],
-      examTags: yd?.examTags || [],
+      examTags: mergedExamTags,
       phrases: yd?.phrases || [],
       examples: filteredExamples,
       etymology: yd?.etymology || '',
@@ -903,6 +1013,7 @@ export function createDictEngine(storage) {
       subTokens,
       sources,
       fromCache,
+      enriching,
       saved: storage.isVocabSaved(query),
     };
 
@@ -1039,30 +1150,60 @@ export function createDictEngine(storage) {
       }
     }
 
-    try {
-      const url = `https://dict-mobile.iciba.com/interface/index.php?c=word&m=getsuggest&nums=6&is_need_mean=1&word=${encodeURIComponent(prefix)}`;
-      const res = await fetch(url, { headers: FETCH_HEADERS, signal: AbortSignal.timeout(2200) });
-      if (res.ok) {
-        const j = await res.json();
-        const items = Array.isArray(j?.message) ? j.message : [];
-        for (const it of items) {
-          const w = String(it?.key || '').trim();
-          const lk = w.toLowerCase();
-          if (!w || seen.has(lk)) continue;
-          seen.add(lk);
+    if (results.length < 8) {
+      const offline = getOfflineBasicDict();
+      for (const [k, v] of Object.entries(offline)) {
+        if (results.length >= 8) break;
+        if (!seen.has(k) && k.startsWith(prefix)) {
+          seen.add(k);
+          const firstLine = String(v?.[0] || '').split('\n')[0] || '';
           results.push({
-            word: w,
-            summary: String(it?.paraphrase || '').trim(),
+            word: k,
+            summary: firstLine,
             domain: '',
             isTech: false,
           });
         }
       }
-    } catch {
-      // offline fallback
+    }
+
+    if (results.length < 6) {
+      try {
+        const url = `https://dict-mobile.iciba.com/interface/index.php?c=word&m=getsuggest&nums=6&is_need_mean=1&word=${encodeURIComponent(prefix)}`;
+        const res = await fetch(url, { headers: FETCH_HEADERS, signal: AbortSignal.timeout(1200) });
+        if (res.ok) {
+          const j = await res.json();
+          const items = Array.isArray(j?.message) ? j.message : [];
+          for (const it of items) {
+            const w = String(it?.key || '').trim();
+            const lk = w.toLowerCase();
+            if (!w || seen.has(lk)) continue;
+            seen.add(lk);
+            results.push({
+              word: w,
+              summary: String(it?.paraphrase || '').trim(),
+              domain: '',
+              isTech: false,
+            });
+          }
+        }
+      } catch {
+        // offline fallback
+      }
     }
 
     return results.slice(0, 8);
+  }
+
+  async function enrichWord(rawInput) {
+    const query = normalizeQuery(rawInput);
+    if (!query) return { ok: false, error: 'Empty word' };
+    const key = query.toLowerCase();
+    const pending = enrichJobs.get(key);
+    if (pending) {
+      await pending;
+    }
+    return lookupWord(query, { fast: false, skipHistory: true });
   }
 
   function listBuiltinGlossary() {
@@ -1073,6 +1214,7 @@ export function createDictEngine(storage) {
 
   return {
     lookupWord,
+    enrichWord,
     fetchAudio,
     suggestWords,
     listBuiltinGlossary,
