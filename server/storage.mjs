@@ -20,7 +20,7 @@ const MAX_VOCAB = 500;
 const MAX_CACHE = 600;
 const MAX_AUDIO_FILES = 300;
 const CACHE_TTL_MS = 30 * 24 * 3600 * 1000;
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 
 function atomicWriteJson(filePath, data) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -211,7 +211,7 @@ export function createStorage(dataDir) {
 
   function audioCachePath(word, accent) {
     const norm = String(word || '').trim().toLowerCase();
-    const hash = crypto.createHash('sha1').update(`${accent}:${norm}`).digest('hex').slice(0, 16);
+    const hash = crypto.createHash('sha1').update(`v2:${accent}:${norm}`).digest('hex').slice(0, 16);
     const safe = norm.replace(/[^a-z0-9]+/g, '_').slice(0, 24) || 'word';
     return path.join(paths.audioDir, `${safe}_${accent}_${hash}.mp3`);
   }

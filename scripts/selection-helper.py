@@ -416,7 +416,14 @@ class BridgeClient:
 
     def audio(self, word: str, accent="us"):
         q = urllib.parse.urlencode({"word": word, "accent": accent})
-        return self._request(f"/api/audio?{q}")
+        return self._request(f"/api/audio?{q}", timeout=4)
+
+    def prefetch_audio(self, word: str):
+        try:
+            q = urllib.parse.urlencode({"word": word})
+            self._request(f"/api/prefetch?{q}", timeout=1.5)
+        except Exception:
+            pass
 
     def toggle_vocab(self, entry: dict):
         return self._request("/api/vocab/toggle", method="POST", body=entry)
@@ -741,6 +748,8 @@ class SelectionSidePaneBridge:
             if not word:
                 return
             self.events.put(("show_badge", word, x, y))
+            # Speculatively prefetch UK/US audio the instant user highlights a word!
+            self.bridge.prefetch_audio(word)
 
         threading.Thread(target=_worker, daemon=True).start()
 

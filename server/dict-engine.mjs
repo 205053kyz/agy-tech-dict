@@ -432,7 +432,8 @@ function extractAcronymExpansion(word, text, allowColonPrefix = false) {
 
 function smartTrim(text, maxLen = 340) {
   const s = String(text || '').replace(/\s+/g, ' ').trim();
-  if (s.length <= maxLen) return s;
+  const needsTrim = s.length > maxLen || (s.length > 100 && !/[.!?。！？…"”')）]$/.test(s));
+  if (!needsTrim) return s;
   const cut = s.slice(0, maxLen);
   // Prefer ending at a full sentence boundary (. ! ? 。 ！ ？)
   const sentIdx = Math.max(
@@ -443,9 +444,10 @@ function smartTrim(text, maxLen = 340) {
     cut.lastIndexOf('! '),
     cut.lastIndexOf('? ')
   );
-  if (sentIdx >= Math.floor(maxLen * 0.45)) {
+  if (sentIdx >= Math.floor(Math.min(s.length, maxLen) * 0.45)) {
     return cut.slice(0, sentIdx + 1).trim();
   }
+  if (s.length <= maxLen) return s;
   const spaceIdx = cut.lastIndexOf(' ');
   if (spaceIdx >= Math.floor(maxLen * 0.65)) {
     return cut.slice(0, spaceIdx).trim() + '…';
@@ -460,52 +462,74 @@ async function translateEnToZh(text) {
   const zhChars = (src.match(/[\u4e00-\u9fff]/g) || []).length;
   if (zhChars > src.length * 0.3) return src;
 
-  const providers = [
-    async () => {
+  const raceValid = async (fn) => {
+    const out = await fn();
+    if (out && /[\u4e00-\u9fff]/.test(out)) return out;
+    throw new Error('empty');
+  };
+
+  const tasks = [
+    // Direct-CN non-Google fast JSON translator (Youdao jsonapi_s -> fanyi.tran)
+    raceValid(async () => {
+      const url = `https://dict.youdao.com/jsonapi_s?doctype=json&jsonversion=4&le=en&q=${encodeURIComponent(src)}`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(3200),
+      });
+      if (!res.ok) return '';
+      const j = await res.json();
+      return String(j?.fanyi?.tran || '').trim();
+    }),
+    // Direct-CN non-Google multi-line POST translator (Youdao mobile)
+    raceValid(async () => {
+      const res = await fetch('https://m.youdao.com/translate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'Mozilla/5.0',
+        },
+        body: new URLSearchParams({ inputtext: src, type: 'EN2ZH_CN' }),
+        signal: AbortSignal.timeout(3200),
+      });
+      if (!res.ok) return '';
+      const html = await res.text();
+      const matches = [...html.matchAll(/<ul id="translateResult">([\s\S]*?)<\/ul>/gi)];
+      if (!matches.length) return '';
+      const lis = [...matches[0][1].matchAll(/<li>([\s\S]*?)<\/li>/gi)]
+        .map((m) => stripHtmlTags(m[1]))
+        .filter(Boolean);
+      return lis.join('\n').trim();
+    }),
+    raceValid(async () => {
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(src)}`;
       const res = await fetch(url, {
         headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(3800),
+        signal: AbortSignal.timeout(3500),
       });
       if (!res.ok) return '';
       const j = await res.json();
       if (!Array.isArray(j?.[0])) return '';
       return j[0].map((seg) => (Array.isArray(seg) ? seg[0] : '')).join('').trim();
-    },
-    async () => {
+    }),
+    raceValid(async () => {
       const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=en&tl=zh-CN&q=${encodeURIComponent(src)}`;
       const res = await fetch(url, {
         headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(3800),
+        signal: AbortSignal.timeout(3500),
       });
       if (!res.ok) return '';
       const j = await res.json();
       if (Array.isArray(j) && typeof j[0] === 'string') return j[0].trim();
       if (Array.isArray(j?.[0]) && typeof j[0][0] === 'string') return j[0][0].trim();
       return '';
-    },
-    async () => {
-      const url = `https://translate.google.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(src)}`;
-      const res = await fetch(url, {
-        headers: { 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(3800),
-      });
-      if (!res.ok) return '';
-      const j = await res.json();
-      if (!Array.isArray(j?.[0])) return '';
-      return j[0].map((seg) => (Array.isArray(seg) ? seg[0] : '')).join('').trim();
-    },
+    }),
   ];
 
-  for (const run of providers) {
-    try {
-      const out = await run();
-      if (out && /[\u4e00-\u9fff]/.test(out)) return out;
-    } catch {
-      // fall through to next translation mirror
-    }
+  try {
+    return await Promise.any(tasks);
+  } catch {
+    return '';
   }
-  return '';
 }
 
 async function fetchZhWikiPage(title) {
@@ -829,6 +853,7 @@ async function fetchMdnDocs(word) {
 
 export function createDictEngine(storage) {
   const enrichJobs = new Map();
+  const audioJobs = new Map();
 
   function findLocalTerm(query) {
     const key = query.toLowerCase();
@@ -857,11 +882,13 @@ export function createDictEngine(storage) {
     const mdn = mdnRes.status === 'fulfilled' ? mdnRes.value : null;
 
     if (!wiki && yd?.ydWikiSummary) {
+      const cleanRaw = smartTrim(yd.ydWikiSummary, 320);
+      const zhDigest = await translateEnToZh(cleanRaw);
       wiki = {
         title: query,
         description: '',
-        extract: yd.ydWikiSummary,
-        zhExtract: yd.ydWikiSummary,
+        extract: cleanRaw,
+        zhExtract: zhDigest,
         url: '',
       };
     }
@@ -1152,13 +1179,19 @@ export function createDictEngine(storage) {
       });
     }
 
+    // Speculative background audio prefetch: cache both UK & US MP3s while user reads definitions,
+    // so clicking the pronunciation button plays in < 10ms (0.00s wait)!
+    if (!opts.skipSubLookup) {
+      prefetchAudio(query);
+    }
+
     return result;
   }
 
-  async function downloadMp3(url) {
+  async function downloadMp3(url, timeoutMs = 2400) {
     const res = await fetch(url, {
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
-      signal: AbortSignal.timeout(5500),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) return null;
     const ct = (res.headers.get('content-type') || '').toLowerCase();
@@ -1168,15 +1201,34 @@ export function createDictEngine(storage) {
     return buf;
   }
 
+  async function raceMp3Urls(urls, timeoutMs = 2400) {
+    if (!urls.length) return null;
+    try {
+      return await Promise.any(
+        urls.map(async (u) => {
+          const b = await downloadMp3(u, timeoutMs);
+          if (!b) throw new Error('empty');
+          return b;
+        })
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  function formatSpokenForTts(word) {
+    const tokens = splitIdentifier(word);
+    if (tokens.length >= 2) return { spoken: tokens.join(' '), isCompoundOrPhrase: true };
+    if (/\s/.test(word)) return { spoken: word, isCompoundOrPhrase: true };
+    return { spoken: word, isCompoundOrPhrase: false };
+  }
+
   async function fetchAudio(rawWord, accent = 'us') {
     const word = normalizeQuery(rawWord);
     const acc = accent === 'uk' ? 'uk' : 'us';
     if (!word) return { ok: false, error: 'Empty word' };
 
-    const tokens = splitIdentifier(word);
-    const isCompoundOrPhrase = tokens.length >= 2 || /\s/.test(word);
-    const spoken = tokens.length >= 2 ? tokens.join(' ') : word;
-
+    const { spoken, isCompoundOrPhrase } = formatSpokenForTts(word);
     const filePath = storage.audioCachePath(spoken, acc);
     if (fs.existsSync(filePath) && fs.statSync(filePath).size > 256) {
       const buf = fs.readFileSync(filePath);
@@ -1192,22 +1244,48 @@ export function createDictEngine(storage) {
       };
     }
 
-    const typeParam = acc === 'uk' ? 1 : 2;
-    const tl = acc === 'uk' ? 'en-GB' : 'en-US';
-    const gttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${tl}&q=${encodeURIComponent(spoken)}`;
-    const ydUrl = `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(spoken)}&type=${typeParam}`;
+    const jobKey = `${acc}:${spoken.toLowerCase()}`;
+    if (audioJobs.has(jobKey)) {
+      return audioJobs.get(jobKey);
+    }
 
-    // Single words prefer Youdao studio audio first; compound/phrases prefer Google TTS UK/US first!
-    const urls = isCompoundOrPhrase ? [gttsUrl, ydUrl] : [ydUrl, gttsUrl];
+    const job = (async () => {
+      const typeParam = acc === 'uk' ? 1 : 2;
+      const baiduLan = acc === 'uk' ? 'uk' : 'en';
+      const tl = acc === 'uk' ? 'en-GB' : 'en-US';
 
-    const cached = storage.getCachedDict(word.toLowerCase());
-    const fdUrl = acc === 'uk' ? cached?.fd?.ukAudioUrl : cached?.fd?.usAudioUrl;
-    if (fdUrl) urls.push(fdUrl);
+      const ydUrl = `https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(spoken)}&type=${typeParam}`;
+      const baiduUrl = `https://fanyi.baidu.com/gettts?lan=${baiduLan}&text=${encodeURIComponent(spoken)}&spd=3&source=web`;
+      const gttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${tl}&q=${encodeURIComponent(spoken)}`;
 
-    for (const url of urls) {
-      try {
-        const buf = await downloadMp3(url);
-        if (!buf) continue;
+      const cached = storage.getCachedDict(word.toLowerCase());
+      const fdUrl = acc === 'uk' ? cached?.fd?.ukAudioUrl : cached?.fd?.usAudioUrl;
+
+      let buf = null;
+
+      if (!isCompoundOrPhrase && !/^[A-Z0-9.+/-]{2,10}$/.test(spoken)) {
+        // Standard single words: try Youdao studio recording in parallel with Baidu TTS, preferring Youdao when valid
+        const [ydRes, bdRes] = await Promise.allSettled([
+          downloadMp3(ydUrl, 1600),
+          downloadMp3(baiduUrl, 2200),
+        ]);
+        buf =
+          (ydRes.status === 'fulfilled' && ydRes.value) ||
+          (bdRes.status === 'fulfilled' && bdRes.value) ||
+          null;
+        if (!buf) {
+          buf = await raceMp3Urls([gttsUrl, ...(fdUrl ? [fdUrl] : [])], 2400);
+        }
+      } else {
+        // Compound identifiers (FreeDict, aux_pane, parseHttpHarnessConfig) & acronyms (SDXL, GRPO):
+        // Race Baidu direct-CN full-phrase TTS + Google TTS so the entire word is ALWAYS spoken cleanly in one MP3!
+        buf = await raceMp3Urls([baiduUrl, gttsUrl], 2400);
+        if (!buf && !isCompoundOrPhrase) {
+          buf = await downloadMp3(ydUrl, 1800).catch(() => null);
+        }
+      }
+
+      if (buf) {
         fs.writeFileSync(filePath, buf);
         storage.pruneAudioCache();
         return {
@@ -1220,38 +1298,23 @@ export function createDictEngine(storage) {
           mimeType: 'audio/mpeg',
           dataUri: `data:audio/mpeg;base64,${buf.toString('base64')}`,
         };
-      } catch {
-        // try next source
       }
-    }
 
-    // Ultimate fallback for compound words: fetch individual sub-word MP3s from Youdao and concatenate!
-    if (tokens.length >= 2) {
-      const parts = [];
-      for (const tok of tokens.slice(0, 5)) {
-        try {
-          const b = await downloadMp3(`https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(tok)}&type=${typeParam}`);
-          if (b) parts.push(b);
-        } catch {}
-      }
-      if (parts.length > 0) {
-        const merged = Buffer.concat(parts);
-        fs.writeFileSync(filePath, merged);
-        storage.pruneAudioCache();
-        return {
-          ok: true,
-          word,
-          spoken,
-          accent: acc,
-          cached: false,
-          filePath,
-          mimeType: 'audio/mpeg',
-          dataUri: `data:audio/mpeg;base64,${merged.toString('base64')}`,
-        };
-      }
-    }
+      return { ok: false, word, spoken, accent: acc, error: '音频获取失败，请检查网络连接' };
+    })().finally(() => {
+      audioJobs.delete(jobKey);
+    });
 
-    return { ok: false, word, spoken, accent: acc, error: '音频获取失败，请检查网络连接' };
+    audioJobs.set(jobKey, job);
+    return job;
+  }
+
+  function prefetchAudio(rawWord) {
+    const word = normalizeQuery(rawWord);
+    if (!word) return;
+    // Fire-and-forget warm-up of both UK & US audio into disk cache
+    fetchAudio(word, 'us').catch(() => {});
+    fetchAudio(word, 'uk').catch(() => {});
   }
 
   async function suggestWords(rawPrefix) {
@@ -1340,6 +1403,7 @@ export function createDictEngine(storage) {
     lookupWord,
     enrichWord,
     fetchAudio,
+    prefetchAudio,
     suggestWords,
     listBuiltinGlossary,
     builtinCount: Object.keys(BUILTIN_GLOSSARY).length,

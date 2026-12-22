@@ -113,6 +113,14 @@ export function createTechDictServer(opts = {}) {
             return;
           }
 
+          if (req.method === 'GET' && urlObj.pathname === '/api/prefetch') {
+            const word = urlObj.searchParams.get('word') || '';
+            if (word) engine.prefetchAudio(word);
+            res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+            res.end('{"ok":true}');
+            return;
+          }
+
           if (req.method === 'GET' && urlObj.pathname === '/api/audio') {
             const word = urlObj.searchParams.get('word') || '';
             const accent = urlObj.searchParams.get('accent') || 'us';
